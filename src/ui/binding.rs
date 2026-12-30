@@ -1,7 +1,7 @@
 //! Choosing a key by pressing it.
 use super::App;
 use crate::keys::Key;
-use eframe::egui::{Button, Ui};
+use eframe::egui::{Button, Ui, vec2};
 
 /// What the next pressed key will be used for.
 #[derive(Clone, PartialEq)]
@@ -18,10 +18,14 @@ impl App {
         let text = match key {
             _ if waiting => "Press a key…".to_owned(),
             Some(key) => key.to_string(),
-            None => "Choose".to_owned(),
+            None => "Set a key".to_owned(),
         };
         if ui
-            .add(Button::new(text).selected(waiting))
+            .add(
+                Button::new(text)
+                    .selected(waiting)
+                    .min_size(vec2(104.0, 32.0)),
+            )
             .on_hover_text("Click, then press a key or a side mouse button. Esc cancels")
             .clicked()
         {

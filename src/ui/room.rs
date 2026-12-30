@@ -1,20 +1,28 @@
 //! Entering a room and the friends in it.
-use super::{App, YELLOW, binding::Bind};
+use super::{
+    App,
+    binding::Bind,
+    theme::{self, ACCENT, GREEN, RED, WEAK, YELLOW},
+};
 use crate::{
     config,
     net::{Friend, ROOM_SIZE, RoomCode, Status},
 };
-use eframe::egui::{self, Align, Button, Color32, Layout, TextEdit, Ui};
+use eframe::egui::{
+    self, Align, Align2, Button, Color32, FontId, Label, Layout, RichText, Sense, TextEdit, Ui,
+    vec2,
+};
+use std::time::{Duration, Instant};
 
-const ACCENT: Color32 = Color32::from_rgb(35, 105, 65);
+/// How long the copy button says that the code was copied.
+const COPIED: Duration = Duration::from_secs(2);
 
 impl App {
     pub(super) fn room(&mut self, ui: &mut Ui) {
-        ui.heading("Room");
-        match self.engine.status() {
+        theme::card(ui, "Room", |ui, _| match self.engine.status() {
             Some(status) => self.inside(ui, status),
             None => self.outside(ui),
-        }
+        });
     }
 
     fn outside(&mut self, ui: &mut Ui) {
@@ -25,8 +33,8 @@ impl App {
         });
         if ui
             .add_sized(
-                [ui.available_width(), 36.0],
-                Button::new("Create a room").fill(ACCENT),
+                [ui.available_width(), 38.0],
+                Button::new(RichText::new("Create a room").color(Color32::WHITE)).fill(ACCENT),
             )
             .clicked()
         {
@@ -53,20 +61,30 @@ impl App {
 
     fn inside(&mut self, ui: &mut Ui, status: Status) {
         ui.horizontal(|ui| {
+            let copied = self.copied.is_some_and(|at| at.elapsed() < COPIED);
+            let text = if copied { "Copied" } else { "Copy the code" };
+            let button = Button::new(RichText::new(text).color(Color32::WHITE)).fill(ACCENT);
             if ui
-                .button("Copy the code")
+                .add_sized([130.0, 32.0], button)
                 .on_hover_text(
                     "Give the code only to friends: it lets people talk into your microphone",
                 )
                 .clicked()
             {
                 ui.ctx().copy_text(self.code.clone());
+                self.copied = Some(Instant::now());
             }
             if ui.button("Leave").clicked() {
                 self.engine.leave();
                 self.config.room = None;
                 self.binding = None;
                 self.save();
+            }
+            if !status.friends.is_empty() {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.weak(format!("{} of {ROOM_SIZE}", status.friends.len() + 1))
+                        .on_hover_text("People in the room, including you");
+                });
             }
         });
         if let Some(problem) = &status.problem {
@@ -80,30 +98,48 @@ impl App {
             });
             return;
         }
-        ui.weak(format!(
-            "{} of {ROOM_SIZE} in the room",
-            status.friends.len() + 1
-        ));
-        for Friend { slot, name, ping } in status.friends {
-            ui.push_id(slot, |ui| {
-                ui.horizontal(|ui| {
-                    ui.label(&name);
-                    if let Some(ping) = ping {
-                        ui.weak(format!("{} ms", ping.as_millis().max(1)))
-                            .on_hover_text("Ping: the time to this friend and back");
-                    }
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let key = self.config.friends.get(&name).copied();
-                        if key.is_some() && ui.button("×").on_hover_text("Remove the key").clicked()
-                        {
-                            self.config.friends.remove(&name);
-                            self.save();
-                        }
-                        self.bind_button(ui, Bind::Friend(name), key);
-                    });
+        for friend in status.friends {
+            ui.push_id(friend.slot, |ui| self.friend(ui, friend));
+        }
+    }
+
+    fn friend(&mut self, ui: &mut Ui, Friend { name, ping, .. }: Friend) {
+        ui.horizontal(|ui| {
+            let (rect, _) = ui.allocate_exact_size(vec2(28.0, 28.0), Sense::hover());
+            let color = avatar(&name);
+            let letter = name.chars().next().into_iter().flat_map(char::to_uppercase);
+            ui.painter()
+                .circle_filled(rect.center(), 14.0, color.gamma_multiply(0.25));
+            ui.painter().text(
+                rect.center(),
+                Align2::CENTER_CENTER,
+                letter.collect::<String>(),
+                FontId::proportional(14.0),
+                color,
+            );
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let key = self.config.friends.get(&name).copied();
+                if theme::clear_button(ui, key.is_some(), "Remove the key") {
+                    self.config.friends.remove(&name);
+                    self.save();
+                }
+                self.bind_button(ui, Bind::Friend(name.clone()), key);
+                if let Some(ping) = ping {
+                    let ms = ping.as_millis().max(1);
+                    let color = match ms {
+                        ..100 => GREEN,
+                        100..200 => YELLOW,
+                        _ => RED,
+                    };
+                    theme::dot(ui, color);
+                    ui.label(RichText::new(format!("{ms} ms")).small().color(WEAK))
+                        .on_hover_text("Ping: the time to this friend and back");
+                }
+                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                    ui.add(Label::new(&name).truncate());
                 });
             });
-        }
+        });
     }
 
     /// Enters the room whose code is in the text field.
@@ -125,4 +161,18 @@ impl App {
             Err(e) => self.error = Some(format!("{e:#}")),
         }
     }
+}
+
+/// Always the same color for the same name.
+fn avatar(name: &str) -> Color32 {
+    const COLORS: [Color32; 6] = [
+        Color32::from_rgb(110, 190, 255),
+        Color32::from_rgb(255, 170, 110),
+        Color32::from_rgb(190, 160, 255),
+        Color32::from_rgb(110, 220, 200),
+        Color32::from_rgb(255, 150, 190),
+        Color32::from_rgb(220, 210, 110),
+    ];
+    let sum: usize = name.bytes().map(usize::from).sum();
+    COLORS[sum % COLORS.len()]
 }

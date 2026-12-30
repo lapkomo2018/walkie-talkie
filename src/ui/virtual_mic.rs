@@ -1,5 +1,8 @@
 //! The state of the virtual microphone.
-use super::{App, GREEN, RED, YELLOW};
+use super::{
+    App,
+    theme::{self, GREEN, RED, YELLOW},
+};
 use crate::driver;
 use eframe::egui::{self, Ui};
 use std::{
@@ -11,37 +14,52 @@ use std::{
 impl App {
     pub(super) fn virtual_mic(&mut self, ui: &mut Ui) {
         if self.installing.is_some() {
-            ui.horizontal(|ui| {
-                ui.spinner();
-                ui.label("Installing the virtual microphone. Windows will ask you to confirm.");
+            theme::notice(ui, YELLOW, |ui| {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label("Installing the virtual microphone.");
+                });
+                theme::hint(
+                    ui,
+                    "Windows will ask you to confirm. VB-CABLE by VB-Audio, donationware: vb-audio.com/Cable",
+                );
             });
-            ui.small("VB-CABLE by VB-Audio, donationware: vb-audio.com/Cable");
         } else if let Some(error) = self.install_error.clone() {
-            ui.colored_label(RED, error);
-            if ui.button("Install the virtual microphone").clicked() {
-                self.install(ui.ctx());
-            }
+            theme::notice(ui, RED, |ui| {
+                ui.colored_label(RED, error);
+                if ui.button("Install the virtual microphone").clicked() {
+                    self.install(ui.ctx());
+                }
+            });
         } else if let Some(error) = &self.audio_error {
-            ui.colored_label(RED, error);
+            theme::notice(ui, RED, |ui| {
+                ui.colored_label(RED, error);
+            });
         } else {
-            ui.colored_label(
-                GREEN,
-                "Ready. In the game, choose the microphone CABLE Output",
-            );
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                ui.spacing_mut().interact_size.y = 20.0;
+                ui.add_space(2.0);
+                theme::dot(ui, GREEN);
+                ui.label(" Ready. Your in-game microphone:");
+                ui.strong("CABLE Output");
+            });
         }
         if self.cable_is_default {
-            ui.colored_label(
-                YELLOW,
-                "Windows switched the sound to the virtual cable. Choose your headphones and microphone again.",
-            );
-            ui.horizontal(|ui| {
-                if ui.button("Open Windows sound settings").clicked() {
-                    let opened = Command::new("explorer").arg("ms-settings:sound").spawn();
-                    self.error = opened.err().map(|e| e.to_string());
-                }
-                if ui.button("Done").clicked() {
-                    self.refresh_devices();
-                }
+            theme::notice(ui, YELLOW, |ui| {
+                ui.colored_label(
+                    YELLOW,
+                    "Windows switched the sound to the virtual cable. Choose your headphones and microphone again.",
+                );
+                ui.horizontal(|ui| {
+                    if ui.button("Open Windows sound settings").clicked() {
+                        let opened = Command::new("explorer").arg("ms-settings:sound").spawn();
+                        self.error = opened.err().map(|e| e.to_string());
+                    }
+                    if ui.button("Done").clicked() {
+                        self.refresh_devices();
+                    }
+                });
             });
         }
     }

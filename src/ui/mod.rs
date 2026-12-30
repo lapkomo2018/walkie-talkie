@@ -2,22 +2,21 @@
 mod binding;
 mod room;
 mod settings;
+mod theme;
 mod tray;
 mod virtual_mic;
 
 use crate::{audio, config::Config, driver, engine::Engine, keys::Key};
 use anyhow::Result;
 use binding::Bind;
-use eframe::egui::{self, Color32, RichText, Ui};
+use eframe::egui::{self, Frame, Margin, Panel, RichText, ScrollArea, Ui};
 use std::{
     sync::mpsc,
     time::{Duration, Instant},
 };
+use theme::{BACKGROUND, GREEN, RED, WEAK, YELLOW};
 use tray::Tray;
 
-const GREEN: Color32 = Color32::from_rgb(90, 200, 120);
-const YELLOW: Color32 = Color32::from_rgb(235, 185, 80);
-const RED: Color32 = Color32::from_rgb(240, 110, 100);
 const RETRY: Duration = Duration::from_secs(3);
 
 pub struct App {
@@ -27,6 +26,7 @@ pub struct App {
     /// Windows uses the virtual cable as the default speakers or microphone.
     cable_is_default: bool,
     code: String,
+    copied: Option<Instant>,
     /// What a key is being chosen for, and the key while it is still held.
     binding: Option<(Bind, Option<Key>)>,
     installing: Option<mpsc::Receiver<Result<()>>>,
@@ -40,16 +40,7 @@ pub struct App {
 
 impl App {
     pub fn new(ctx: &egui::Context, config: Config) -> Result<Self> {
-        ctx.set_theme(egui::Theme::Dark);
-        ctx.all_styles_mut(|style| {
-            style.spacing.item_spacing = egui::vec2(8.0, 8.0);
-            style.spacing.button_padding = egui::vec2(10.0, 6.0);
-            // As high as a button, so that labels next to buttons are centered.
-            style.spacing.interact_size.y = 30.0;
-            for font in style.text_styles.values_mut() {
-                font.size *= 1.15;
-            }
-        });
+        theme::apply(ctx);
         let room = config.room.clone();
         let mut app = Self {
             engine: Engine::new(config.clone())?,
@@ -57,6 +48,7 @@ impl App {
             mics: Vec::new(),
             cable_is_default: false,
             code: room.clone().unwrap_or_default(),
+            copied: None,
             binding: None,
             installing: None,
             install_error: None,
@@ -132,25 +124,56 @@ impl eframe::App for App {
                 }
             });
         }
-        egui::CentralPanel::default().show(ui, |ui| {
-            egui::ScrollArea::vertical().show(ui, |ui| {
-                self.virtual_mic(ui);
-                ui.separator();
-                self.room(ui);
-                ui.separator();
-                self.settings(ui);
-                if let Some(error) = &self.error {
-                    ui.separator();
-                    ui.colored_label(RED, error);
-                }
-                ui.separator();
-                let (color, text) = if self.engine.talking() {
-                    (GREEN, "You are talking through your friends")
-                } else if self.engine.friends_speaking() {
-                    (YELLOW, "A friend is talking through you")
-                } else {
-                    (Color32::GRAY, "Silence")
-                };
+        Panel::bottom("live")
+            .resizable(false)
+            .show_separator_line(false)
+            .frame(Frame::new().fill(BACKGROUND).inner_margin(Margin::same(12)))
+            .show(ui, |ui| self.live(ui));
+        let margin = Margin {
+            bottom: 0,
+            ..Margin::same(12)
+        };
+        egui::CentralPanel::default()
+            .frame(Frame::new().fill(BACKGROUND).inner_margin(margin))
+            .show(ui, |ui| {
+                ScrollArea::vertical().show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 10.0;
+                    self.virtual_mic(ui);
+                    self.room(ui);
+                    self.keys(ui);
+                    self.microphone(ui);
+                });
+            });
+    }
+}
+
+impl App {
+    /// Who is talking right now, and what went wrong; always in sight.
+    fn live(&mut self, ui: &mut Ui) {
+        if let Some(error) = self.error.clone() {
+            theme::notice(ui, RED, |ui| {
+                ui.horizontal(|ui| {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.button("OK").clicked() {
+                            self.error = None;
+                        }
+                        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                            ui.add(egui::Label::new(RichText::new(error).color(RED)).wrap());
+                        });
+                    });
+                });
+            });
+        }
+        let (color, text) = if self.engine.talking() {
+            (GREEN, "You are talking through your friends")
+        } else if self.engine.friends_speaking() {
+            (YELLOW, "A friend is talking through you")
+        } else {
+            (WEAK, "Silence")
+        };
+        theme::notice(ui, color, |ui| {
+            ui.horizontal(|ui| {
+                theme::dot(ui, color);
                 ui.label(RichText::new(text).color(color).strong());
             });
         });

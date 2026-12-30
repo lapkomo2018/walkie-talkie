@@ -39,8 +39,8 @@ fn run() -> Result<()> {
     let options = NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_icon(icon)
-            .with_inner_size([440.0, 640.0])
-            .with_min_inner_size([360.0, 200.0]),
+            .with_inner_size([440.0, 720.0])
+            .with_min_inner_size([400.0, 200.0]),
         ..Default::default()
     };
     eframe::run_native(
