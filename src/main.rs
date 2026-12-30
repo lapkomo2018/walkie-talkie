@@ -35,8 +35,10 @@ fn run() -> Result<()> {
     only_copy()?;
     keys::watch()?;
     let config = Config::load()?;
+    let icon = eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png"))?;
     let options = NativeOptions {
         viewport: egui::ViewportBuilder::default()
+            .with_icon(icon)
             .with_inner_size([440.0, 640.0])
             .with_min_inner_size([360.0, 200.0]),
         ..Default::default()

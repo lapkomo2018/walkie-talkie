@@ -11,7 +11,8 @@ use tray_icon::{
 };
 
 const EXIT: &str = "exit";
-const ICON_SIZE: u32 = 32;
+/// The number that `build.rs` gives to `assets/icon.ico`.
+const ICON: u16 = 1;
 
 pub(super) struct Tray {
     /// Dropping it removes the icon.
@@ -27,7 +28,7 @@ impl Tray {
         ])?;
         let icon = TrayIconBuilder::new()
             .with_tooltip("walkie-talkie")
-            .with_icon(Icon::from_rgba(draw_icon(), ICON_SIZE, ICON_SIZE)?)
+            .with_icon(Icon::from_resource(ICON, None)?)
             .with_menu(Box::new(menu))
             .with_menu_on_left_click(false)
             .build()?;
@@ -72,16 +73,4 @@ fn open(window: &Context) {
     window.send_viewport_cmd(ViewportCommand::Visible(true));
     window.send_viewport_cmd(ViewportCommand::Minimized(false));
     window.send_viewport_cmd(ViewportCommand::Focus);
-}
-
-/// A green walkie-talkie: an antenna and a body with a screen and a speaker.
-fn draw_icon() -> Vec<u8> {
-    let pixel = |x, y| match (x, y) {
-        (11..=20, 11..=15) | (11..=20, 19 | 22 | 25) => [25, 45, 35, 255],
-        (8..=11, 1..=7) | (8..=23, 8..=30) => [90, 200, 120, 255],
-        _ => [0; 4],
-    };
-    (0..ICON_SIZE)
-        .flat_map(|y| (0..ICON_SIZE).flat_map(move |x| pixel(x, y)))
-        .collect()
 }
