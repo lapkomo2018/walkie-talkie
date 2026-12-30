@@ -2,6 +2,7 @@
 mod binding;
 mod room;
 mod settings;
+mod tray;
 mod virtual_mic;
 
 use crate::{audio, config::Config, driver, engine::Engine, keys::Key};
@@ -12,6 +13,7 @@ use std::{
     sync::mpsc,
     time::{Duration, Instant},
 };
+use tray::Tray;
 
 const GREEN: Color32 = Color32::from_rgb(90, 200, 120);
 const YELLOW: Color32 = Color32::from_rgb(235, 185, 80);
@@ -33,6 +35,7 @@ pub struct App {
     audio_tried: Instant,
     /// The last thing the user did that did not work.
     error: Option<String>,
+    tray: Tray,
 }
 
 impl App {
@@ -60,6 +63,7 @@ impl App {
             audio_error: None,
             audio_tried: Instant::now(),
             error: None,
+            tray: Tray::new(ctx)?,
         };
         app.refresh_devices();
         // Installing the cable may make it the default microphone, so the real one is saved now.
@@ -107,6 +111,7 @@ impl App {
 
 impl eframe::App for App {
     fn logic(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+        self.tray.check_close(ctx);
         self.check_install();
         self.check_binding(ctx.input(|i| i.raw.focused));
         // A device was unplugged or is not there yet.

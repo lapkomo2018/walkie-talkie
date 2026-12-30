@@ -61,6 +61,9 @@ fn only_copy() -> Result<()> {
         !mutex.is_null(),
         io::Error::from_raw_os_error(error.cast_signed())
     );
-    ensure!(error != ERROR_ALREADY_EXISTS, "The app is already running");
+    ensure!(
+        error != ERROR_ALREADY_EXISTS,
+        "The app is already running. Its icon is near the clock."
+    );
     Ok(())
 }

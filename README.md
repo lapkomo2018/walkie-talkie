@@ -12,6 +12,9 @@ Works over the internet, with no server of your own and no host PC. Windows only
 Your own microphone also reaches the game through the app, so keep it running while you play.
 Next time the app enters the same room by itself.
 
+Closing the window only hides it, and the app keeps running. Its icon is near the clock: click it to open the window, right-click it and choose **Exit** to quit.
+Windows may hide the icon under the `^` arrow. Drag it from there to the taskbar.
+
 ## Rooms
 
 - Everyone is equal. A room lives while anyone is in it.
@@ -54,7 +57,7 @@ cargo build --release
 
 | Module | What it does |
 |---|---|
-| `ui` | The window: the room, keys, choice of microphone |
+| `ui` | The window and the tray icon: the room, keys, choice of microphone |
 | `engine` | Joins the microphone, the room and push-to-talk; works without the window |
 | `audio` | The microphone, voice buffers, the mix into the virtual cable |
 | `net` | The room code, the public record, Opus |
