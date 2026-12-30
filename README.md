@@ -50,6 +50,19 @@ You need Rust and CMake.
 cargo build --release
 ```
 
+## Code
+
+| Module | What it does |
+|---|---|
+| `ui` | The window: the room, keys, choice of microphone |
+| `engine` | Joins the microphone, the room and push-to-talk; works without the window |
+| `audio` | The microphone, voice buffers, the mix into the virtual cable |
+| `net` | The room code, the public record, Opus |
+| `net/mesh` | Links between members |
+| `keys` | Watching the keys and pressing push-to-talk |
+| `driver` | Installing VB-CABLE |
+| `config` | The settings file |
+
 ## License
 
 [PolyForm Noncommercial 1.0.0](LICENSE.md): free to use, change and share for any noncommercial purpose.

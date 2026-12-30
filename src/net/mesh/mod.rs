@@ -1,0 +1,156 @@
+//! Links to every other member of the room.
+mod link;
+mod members;
+#[cfg(test)]
+mod tests;
+
+use super::{EVERYONE, RoomCode, Status, Targets, board::Board};
+use iroh::{
+    Endpoint, EndpointId, SecretKey,
+    endpoint::{Connection, VarInt},
+};
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    time::Duration,
+};
+use tokio::{
+    sync::{mpsc, watch},
+    task::JoinSet,
+    time::{self, Instant},
+};
+
+const FULL: VarInt = VarInt::from_u32(1);
+const DUPLICATE: VarInt = VarInt::from_u32(2);
+
+const OFFLINE: &str = "No internet connection. Trying again...";
+const NO_SEAT: &str = "The room is full. Waiting for a free place...";
+
+pub(super) struct Mesh<D> {
+    endpoint: Endpoint,
+    room: SecretKey,
+    name: String,
+    status: watch::Sender<Status>,
+    deliver: D,
+    state: Mutex<State>,
+    /// Ids of everyone we are linked to, for telling the others.
+    linked: watch::Sender<Vec<EndpointId>>,
+}
+
+#[derive(Default)]
+struct State {
+    links: HashMap<EndpointId, Link>,
+    /// Members in the public record.
+    listed: Vec<EndpointId>,
+    /// Members that must not be dialed yet.
+    retries: HashMap<EndpointId, Retry>,
+    /// Whether the public record could be reached; `None` until the first attempt ends.
+    online: Option<bool>,
+    /// Someone has refused us because the room is full.
+    full: bool,
+}
+
+struct Link {
+    name: String,
+    slot: usize,
+    conn: Connection,
+    /// Whom that member is linked to.
+    knows: Vec<EndpointId>,
+}
+
+struct Retry {
+    failures: u32,
+    at: Instant,
+}
+
+impl<D: Fn(usize, u32, &[u8]) + Send + Sync + 'static> Mesh<D> {
+    pub(super) fn new(
+        endpoint: Endpoint,
+        room: RoomCode,
+        name: String,
+        status: watch::Sender<Status>,
+        deliver: D,
+    ) -> Arc<Self> {
+        Arc::new(Self {
+            endpoint,
+            room: room.0,
+            name,
+            status,
+            deliver,
+            state: Mutex::default(),
+            linked: watch::Sender::default(),
+        })
+    }
+
+    fn state(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Shows the state to the window.
+    fn publish(&self, state: &State) {
+        let friends = state.links.values();
+        let mut friends: Vec<_> = friends.map(|l| (l.slot, l.name.clone())).collect();
+        friends.sort_unstable();
+        let problem = match state.online {
+            _ if !friends.is_empty() => None,
+            Some(false) => Some(OFFLINE.to_owned()),
+            _ => state.full.then(|| NO_SEAT.to_owned()),
+        };
+        let status = Status {
+            online: state.online == Some(true) || !friends.is_empty(),
+            friends,
+            problem,
+        };
+        self.status.send_if_modified(|shown| {
+            let changed = *shown != status;
+            *shown = status;
+            changed
+        });
+    }
+
+    pub(super) async fn stay(
+        self: Arc<Self>,
+        mut outgoing: mpsc::Receiver<(Targets, Vec<u8>)>,
+        board: impl Board,
+    ) {
+        let mut tasks = JoinSet::new();
+        let mut tick = time::interval(Duration::from_millis(500));
+        let mut seq = 0u32;
+        let refresh = self.keep_listed(board);
+        tokio::pin!(refresh);
+        loop {
+            tokio::select! {
+                voice = outgoing.recv() => match voice {
+                    Some((targets, voice)) => {
+                        seq = seq.wrapping_add(1);
+                        self.say(targets, seq, &voice);
+                    }
+                    None => break,
+                },
+                Some(incoming) = self.endpoint.accept() => {
+                    tasks.spawn(self.clone().answer(incoming));
+                }
+                _ = tick.tick() => for id in self.due() {
+                    tasks.spawn(self.clone().dial(id));
+                },
+                Some(_) = tasks.join_next() => {}
+                () = &mut refresh => break,
+            }
+        }
+        // No voice and no new link may come in from here on.
+        tasks.shutdown().await;
+        let mut state = self.state();
+        *state = State::default();
+        self.publish(&state);
+    }
+
+    fn say(&self, targets: Targets, seq: u32, voice: &[u8]) {
+        let packet = [&seq.to_le_bytes(), voice].concat();
+        for link in self.state().links.values() {
+            if targets == EVERYONE || targets >> link.slot & 1 == 1 {
+                // A dead link is noticed by the task that reads from it.
+                let _ = link.conn.send_datagram(packet.clone().into());
+            }
+        }
+    }
+}

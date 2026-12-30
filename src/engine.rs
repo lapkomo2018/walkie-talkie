@@ -2,7 +2,7 @@
 use crate::{
     audio::{self, Audio, Frame, Inbox},
     config::Config,
-    keys::Ptt,
+    keys::{Key, Ptt},
     net::{self, RoomCode, Status, Targets},
 };
 use anyhow::{Context, Result};
@@ -64,7 +64,7 @@ impl Shared {
 
     /// Holds the game's key while friends speak, until the app stops.
     fn watch_friends(&self) {
-        let mut ptt: Option<(crate::keys::Key, Ptt)> = None;
+        let mut ptt: Option<(Key, Ptt)> = None;
         while !self.stop.load(Relaxed) {
             let (key, mute_me) = {
                 let config = &self.live().config;
@@ -86,11 +86,7 @@ impl Shared {
     }
 }
 
-fn targets(
-    config: &Config,
-    friends: &[(usize, String)],
-    held: impl Fn(crate::keys::Key) -> bool,
-) -> Targets {
+fn targets(config: &Config, friends: &[(usize, String)], held: impl Fn(Key) -> bool) -> Targets {
     if friends.is_empty() {
         return 0;
     }
@@ -221,7 +217,6 @@ impl Drop for Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::keys::Key;
 
     #[test]
     fn targets_follow_the_held_keys() {

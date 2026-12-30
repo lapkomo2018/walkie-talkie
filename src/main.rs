@@ -1,19 +1,18 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-mod app;
 mod audio;
-mod codec;
 mod config;
+mod driver;
 mod engine;
 mod keys;
 mod net;
-mod setup;
+mod ui;
 
 use anyhow::{Context, Result, anyhow, ensure};
-use app::App;
 use config::Config;
 use eframe::{NativeOptions, egui};
 use std::{io, ptr::null_mut};
+use ui::App;
 use windows_sys::{
     Win32::{
         Foundation::{ERROR_ALREADY_EXISTS, GetLastError},

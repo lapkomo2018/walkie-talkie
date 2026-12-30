@@ -1,8 +1,6 @@
 //! Opus voice packets of 20 ms, two frames each.
-use crate::{
-    audio::{FRAME, Frame},
-    net::Targets,
-};
+use super::Targets;
+use crate::audio::{FRAME, Frame};
 use anyhow::{Result, anyhow};
 use opusic_c::{Application, Bitrate, Channels, Decoder, Encoder, ErrorCode, SampleRate};
 use std::time::{Duration, Instant};
