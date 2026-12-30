@@ -60,6 +60,12 @@ impl Tray {
         })
     }
 
+    /// Closes the app, not only its window.
+    pub(super) fn exit(&self, ctx: &Context) {
+        self.exiting.store(true, Relaxed);
+        ctx.send_viewport_cmd(ViewportCommand::Close);
+    }
+
     /// Closing the window only hides it; the app ends from the icon's menu.
     pub(super) fn check_close(&self, ctx: &Context) {
         if ctx.input(|i| i.viewport().close_requested()) && !self.exiting.load(Relaxed) {

@@ -9,7 +9,9 @@ use crate::{
     net::{Friend, ROOM_SIZE, RoomCode, Status},
 };
 use eframe::egui::{
-    self, Align, Align2, Button, Color32, FontId, Label, Layout, RichText, Sense, TextEdit, Ui,
+    self, Align, Align2, Button, Color32, FontId, Label, Layout, PopupCloseBehavior, RichText,
+    Sense, Slider, TextEdit, Ui,
+    containers::menu::{MenuButton, MenuConfig},
     vec2,
 };
 use std::time::{Duration, Instant};
@@ -119,10 +121,7 @@ impl App {
             );
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let key = self.config.friends.get(&name).copied();
-                if theme::clear_button(ui, key.is_some(), "Remove the key") {
-                    self.config.friends.remove(&name);
-                    self.save();
-                }
+                self.friend_menu(ui, &name, key.is_some());
                 self.bind_button(ui, Bind::Friend(name.clone()), key);
                 if let Some(ping) = ping {
                     let ms = ping.as_millis().max(1);
@@ -135,10 +134,44 @@ impl App {
                     ui.label(RichText::new(format!("{ms} ms")).small().color(WEAK))
                         .on_hover_text("Ping: the time to this friend and back");
                 }
+                if self.config.volume(&name) == 0 {
+                    ui.label(RichText::new("muted").small().color(WEAK));
+                }
                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                     ui.add(Label::new(&name).truncate());
                 });
             });
+        });
+    }
+
+    fn friend_menu(&mut self, ui: &mut Ui, name: &str, has_key: bool) {
+        let button = theme::small_button("•••").min_size(theme::SMALL);
+        let config = MenuConfig::new().close_behavior(PopupCloseBehavior::CloseOnClickOutside);
+        let menu = |ui: &mut Ui| {
+            let label = ui.label("Volume in the game");
+            let mut volume = self.config.volume(name);
+            let slider = Slider::new(&mut volume, 0..=200).step_by(5.0).suffix("%");
+            if ui.add(slider).labelled_by(label.id).changed() {
+                if volume == 100 {
+                    self.config.volumes.remove(name);
+                } else {
+                    self.config.volumes.insert(name.to_owned(), volume);
+                }
+                self.save();
+            }
+            if has_key && ui.button("Remove the key").clicked() {
+                self.config.friends.remove(name);
+                self.save();
+                ui.close();
+            }
+        };
+        ui.scope(|ui| {
+            ui.spacing_mut().button_padding.x = 4.0;
+            MenuButton::from_button(button)
+                .config(config)
+                .ui(ui, menu)
+                .0
+                .on_hover_text("Volume and key");
         });
     }
 

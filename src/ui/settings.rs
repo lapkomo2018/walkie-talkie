@@ -1,6 +1,12 @@
-//! Keys and the microphone.
-use super::{App, binding::Bind, theme};
-use eframe::egui::{self, Align, Layout, Ui};
+//! Keys, the microphone and the app itself.
+use super::{
+    App,
+    binding::Bind,
+    theme::{self, GREEN},
+};
+use crate::{config::Corner, startup, update::Updater};
+use eframe::egui::{Align, ComboBox, Layout, Slider, Ui};
+use std::sync::{atomic::Ordering::Relaxed, mpsc::TryRecvError};
 
 impl App {
     pub(super) fn keys(&mut self, ui: &mut Ui) {
@@ -21,13 +27,20 @@ impl App {
                 ui,
                 "The app holds this key while a friend talks through you. Check that your game allows it.",
             );
-            if ui
-                .checkbox(
-                    &mut self.config.mute_me,
-                    "Mute me in the game while a friend talks",
-                )
-                .changed()
-            {
+            let mute = ui.checkbox(
+                &mut self.config.mute_me,
+                "Lower my voice in the game while a friend talks",
+            );
+            let mut changed = mute.changed();
+            if self.config.mute_me {
+                row(ui, "My voice", |ui| {
+                    let slider = Slider::new(&mut self.config.my_volume, 0..=95)
+                        .step_by(5.0)
+                        .suffix("%");
+                    changed |= ui.add(slider).changed();
+                });
+            }
+            if changed {
                 self.save();
             }
         });
@@ -36,7 +49,7 @@ impl App {
     pub(super) fn microphone(&mut self, ui: &mut Ui) {
         theme::card(ui, "Your microphone", |ui, title| {
             let before = self.config.mic.clone();
-            let list = egui::ComboBox::from_id_salt("mic")
+            let list = ComboBox::from_id_salt("mic")
                 .width(ui.available_width())
                 .truncate()
                 .selected_text(&before)
@@ -54,6 +67,87 @@ impl App {
                 self.start_audio();
             }
         });
+    }
+}
+
+impl App {
+    pub(super) fn app(&mut self, ui: &mut Ui) {
+        theme::card(ui, "App", |ui, _| {
+            row(ui, "Show who is talking over the game", |ui| {
+                let before = self.config.overlay;
+                ComboBox::from_id_salt("overlay")
+                    .selected_text(corner(before))
+                    .show_ui(ui, |ui| {
+                        for place in [
+                            Corner::Off,
+                            Corner::TopLeft,
+                            Corner::TopRight,
+                            Corner::BottomLeft,
+                            Corner::BottomRight,
+                        ] {
+                            ui.selectable_value(&mut self.config.overlay, place, corner(place));
+                        }
+                    });
+                if self.config.overlay != before {
+                    self.save();
+                }
+            });
+            if ui
+                .checkbox(&mut self.autostart, "Start with Windows, near the clock")
+                .changed()
+                && let Err(e) = startup::set(&self.start.exe, self.autostart)
+            {
+                self.autostart = !self.autostart;
+                self.error = Some(format!("{e:#}"));
+            }
+            if ui
+                .checkbox(&mut self.config.update, "Install updates automatically")
+                .changed()
+            {
+                self.save();
+                self.switch_updater();
+            }
+            theme::hint(ui, concat!("Version ", env!("CARGO_PKG_VERSION")));
+        });
+    }
+
+    /// Starts or stops looking for updates, as the settings say.
+    pub(super) fn switch_updater(&mut self) {
+        // A build of a developer must not turn into a release.
+        let wanted = self.config.update && !cfg!(debug_assertions) && self.updated.is_none();
+        self.updater = wanted.then(|| Updater::start(self.start.exe.clone()));
+    }
+
+    pub(super) fn check_update(&mut self) {
+        let Some(updater) = &self.updater else { return };
+        match updater.news.try_recv() {
+            Ok(Ok(version)) => self.updated = Some(version),
+            Ok(Err(e)) => self.error = Some(format!("{e:#}")),
+            Err(TryRecvError::Empty) => {}
+            Err(TryRecvError::Disconnected) => self.updater = None,
+        }
+    }
+
+    pub(super) fn restart_notice(&mut self, ui: &mut Ui) {
+        let Some(version) = &self.updated else { return };
+        theme::notice(ui, GREEN, |ui| {
+            row(ui, &format!("Version {version} is ready"), |ui| {
+                if ui.button("Restart").clicked() {
+                    self.start.restart.store(true, Relaxed);
+                    self.tray.exit(ui.ctx());
+                }
+            });
+        });
+    }
+}
+
+fn corner(corner: Corner) -> &'static str {
+    match corner {
+        Corner::Off => "Off",
+        Corner::TopLeft => "Top left",
+        Corner::TopRight => "Top right",
+        Corner::BottomLeft => "Bottom left",
+        Corner::BottomRight => "Bottom right",
     }
 }
 

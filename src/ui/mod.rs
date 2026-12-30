@@ -1,17 +1,28 @@
 //! The window.
 mod binding;
+mod overlay;
 mod room;
 mod settings;
 mod theme;
 mod tray;
 mod virtual_mic;
 
-use crate::{audio, config::Config, driver, engine::Engine, keys::Key};
+use crate::{
+    audio,
+    config::Config,
+    driver,
+    engine::{Engine, Voices},
+    keys::Key,
+    startup,
+    update::Updater,
+};
 use anyhow::Result;
 use binding::Bind;
-use eframe::egui::{self, Frame, Margin, Panel, RichText, ScrollArea, Ui};
+use eframe::egui::{self, Frame, Label, Margin, Panel, RichText, ScrollArea, Ui, ViewportCommand};
+use overlay::Overlay;
 use std::{
-    sync::mpsc,
+    path::PathBuf,
+    sync::{Arc, atomic::AtomicBool, mpsc},
     time::{Duration, Instant},
 };
 use theme::{BACKGROUND, GREEN, RED, WEAK, YELLOW};
@@ -19,7 +30,17 @@ use tray::Tray;
 
 const RETRY: Duration = Duration::from_secs(3);
 
+/// How the app was started, and how to start it again.
+pub struct Start {
+    pub exe: PathBuf,
+    /// Only the icon near the clock is shown.
+    pub hidden: bool,
+    /// Set to start the app again after it closes.
+    pub restart: Arc<AtomicBool>,
+}
+
 pub struct App {
+    start: Start,
     engine: Engine,
     config: Config,
     mics: Vec<String>,
@@ -36,10 +57,17 @@ pub struct App {
     /// The last thing the user did that did not work.
     error: Option<String>,
     tray: Tray,
+    overlay: Overlay,
+    voices: Voices,
+    /// Windows starts the app by itself.
+    autostart: bool,
+    updater: Option<Updater>,
+    /// The version that a restart brings.
+    updated: Option<String>,
 }
 
 impl App {
-    pub fn new(ctx: &egui::Context, config: Config) -> Result<Self> {
+    pub fn new(ctx: &egui::Context, config: Config, start: Start) -> Result<Self> {
         theme::apply(ctx);
         let room = config.room.clone();
         let mut app = Self {
@@ -56,6 +84,12 @@ impl App {
             audio_tried: Instant::now(),
             error: None,
             tray: Tray::new(ctx)?,
+            overlay: Overlay::new()?,
+            voices: Voices::default(),
+            autostart: startup::enabled(&start.exe),
+            updater: None,
+            updated: None,
+            start,
         };
         app.refresh_devices();
         // Installing the cable may make it the default microphone, so the real one is saved now.
@@ -71,6 +105,10 @@ impl App {
         }
         if room.is_some() {
             app.join();
+        }
+        app.switch_updater();
+        if app.start.hidden {
+            ctx.send_viewport_cmd(ViewportCommand::Visible(false));
         }
         Ok(app)
     }
@@ -105,6 +143,11 @@ impl eframe::App for App {
     fn logic(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         self.tray.check_close(ctx);
         self.check_install();
+        self.check_update();
+        self.voices = self.engine.voices();
+        if let Err(e) = self.overlay.update(self.config.overlay, &self.voices) {
+            self.error = Some(format!("{e:#}"));
+        }
         self.check_binding(ctx.input(|i| i.raw.focused));
         // A device was unplugged or is not there yet.
         if self.engine.audio_works() {
@@ -138,10 +181,12 @@ impl eframe::App for App {
             .show(ui, |ui| {
                 ScrollArea::vertical().show(ui, |ui| {
                     ui.spacing_mut().item_spacing.y = 10.0;
+                    self.restart_notice(ui);
                     self.virtual_mic(ui);
                     self.room(ui);
                     self.keys(ui);
                     self.microphone(ui);
+                    self.app(ui);
                 });
             });
     }
@@ -164,17 +209,17 @@ impl App {
                 });
             });
         }
-        let (color, text) = if self.engine.talking() {
-            (GREEN, "You are talking through your friends")
-        } else if self.engine.friends_speaking() {
-            (YELLOW, "A friend is talking through you")
+        let (color, text) = if let Some(friends) = &self.voices.mine {
+            (GREEN, format!("You are talking through {friends}"))
+        } else if let Some(friends) = &self.voices.friends {
+            (YELLOW, format!("Talking through you: {friends}"))
         } else {
-            (WEAK, "Silence")
+            (WEAK, "Silence".to_owned())
         };
         theme::notice(ui, color, |ui| {
             ui.horizontal(|ui| {
                 theme::dot(ui, color);
-                ui.label(RichText::new(text).color(color).strong());
+                ui.add(Label::new(RichText::new(text).color(color).strong()).truncate());
             });
         });
     }

@@ -1,7 +1,8 @@
 //! Colors, fonts and the shared parts of the window.
 use eframe::egui::{
     self, Button, Color32, Context, CornerRadius, FontData, FontDefinitions, FontFamily, FontId,
-    Frame, Id, Margin, RichText, Stroke, TextStyle, Ui, epaint::Shadow, style::WidgetVisuals, vec2,
+    Frame, Id, Margin, RichText, Stroke, TextStyle, Ui, Vec2, epaint::Shadow, style::WidgetVisuals,
+    vec2,
 };
 use std::{fs, sync::Arc};
 
@@ -15,7 +16,7 @@ const CARD: Color32 = Color32::from_rgb(27, 32, 36);
 const FIELD: Color32 = Color32::from_rgb(14, 17, 19);
 const BUTTON: Color32 = Color32::from_rgb(43, 50, 56);
 const LINE: Color32 = Color32::from_rgb(55, 64, 71);
-const TEXT: Color32 = Color32::from_rgb(228, 233, 236);
+pub(super) const TEXT: Color32 = Color32::from_rgb(228, 233, 236);
 pub(super) const WEAK: Color32 = Color32::from_rgb(150, 162, 171);
 
 pub(super) fn apply(ctx: &Context) {
@@ -53,6 +54,7 @@ pub(super) fn apply(ctx: &Context) {
         visuals.extreme_bg_color = FIELD;
         visuals.weak_text_color = Some(WEAK);
         visuals.selection.bg_fill = ACCENT;
+        visuals.slider_trailing_fill = true;
         visuals.selection.stroke = Stroke::new(1.0, Color32::WHITE);
         let look = |fill: Color32, line: Color32, text: Color32| WidgetVisuals {
             bg_fill: fill,
@@ -124,19 +126,27 @@ pub(super) fn dot(ui: &mut Ui, color: Color32) {
         .circle_filled(rect.center() + vec2(0.0, 1.0), 4.0, color);
 }
 
+/// The size of a small button at the right edge.
+pub(super) const SMALL: Vec2 = vec2(26.0, 32.0);
+
 /// A small cross, or an empty place of the same size, so that the keys stay in one column.
 pub(super) fn clear_button(ui: &mut Ui, shown: bool, hint: &str) -> bool {
-    let size = vec2(24.0, 32.0);
     if !shown {
-        ui.allocate_space(size);
+        ui.allocate_space(SMALL);
         return false;
     }
-    let button = Button::new(RichText::new("×").color(WEAK)).frame_when_inactive(false);
     ui.scope(|ui| {
         ui.spacing_mut().button_padding.x = 4.0;
-        ui.add_sized(size, button).on_hover_text(hint).clicked()
+        ui.add_sized(SMALL, small_button("×"))
+            .on_hover_text(hint)
+            .clicked()
     })
     .inner
+}
+
+/// A button without a frame.
+pub(super) fn small_button(text: &str) -> Button<'_> {
+    Button::new(RichText::new(text).color(WEAK)).frame_when_inactive(false)
 }
 
 pub(super) fn hint(ui: &mut Ui, text: &str) {

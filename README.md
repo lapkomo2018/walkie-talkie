@@ -14,11 +14,13 @@ Next time the app enters the same room by itself.
 
 Closing the window only hides it, and the app keeps running. Its icon is near the clock: click it to open the window, right-click it and choose **Exit** to quit.
 Windows may hide the icon under the `^` arrow. Drag it from there to the taskbar.
+Tick **Start with Windows, near the clock** to have it always ready.
 
 ## Rooms
 
 - Everyone is equal. A room lives while anyone is in it.
 - Up to 16 people.
+- **•••** next to a friend sets how loud that friend is in your game, from 0% (muted) to 200%.
 - The number next to a friend's name is your ping to them. Each of you sees your own pings.
 - The code MUST stay between friends: whoever has it can talk into your microphones.
 
@@ -29,8 +31,19 @@ Windows may hide the icon under the `^` arrow. Drag it from there to the taskbar
 - **Push-to-talk key in your game**: the key that the app holds while a friend talks through you. If the game uses voice activation, leave it empty.
 
 While a friend talks, the game hears both of you, even if you are not holding push-to-talk yourself.
-To let it hear only the friend, tick **Mute me in the game while a friend talks**.
+To let the friend be heard better, tick **Lower my voice in the game while a friend talks** and choose how much of it stays. At 0% the game hears only the friend.
 If you hold push-to-talk yourself at that moment, both are heard.
+
+## Over the game
+
+A small label in a corner of the screen shows who is talking: green for you, yellow for the friends who talk through you.
+Choose the corner, or turn it off, in **Show who is talking over the game**.
+It takes no clicks and is an ordinary window, so it is not visible over a game in exclusive fullscreen. Choose borderless or windowed mode there.
+
+## Updates
+
+The app looks for a new [release](https://github.com/lapkomo2018/walkie-talkie/releases) at the start and every 6 hours, downloads it and offers a restart.
+To stop that, untick **Install updates automatically**.
 
 ## Troubleshooting
 
@@ -54,11 +67,13 @@ You need Rust and CMake.
 cargo build --release
 ```
 
+To publish a release, set the version in `Cargo.toml`, commit, and push a tag like `v1.2.3`. GitHub builds the program and attaches it.
+
 ## Code
 
 | Module | What it does |
 |---|---|
-| `ui` | The window and the tray icon: the room, keys, choice of microphone |
+| `ui` | The window, the tray icon and the label over the game |
 | `engine` | Joins the microphone, the room and push-to-talk; works without the window |
 | `audio` | The microphone, voice buffers, the mix into the virtual cable |
 | `net` | The room code, the public record, Opus |
@@ -66,6 +81,8 @@ cargo build --release
 | `keys` | Watching the keys and pressing push-to-talk |
 | `driver` | Installing VB-CABLE |
 | `config` | The settings file |
+| `startup` | Starting with Windows |
+| `update` | Installing new releases |
 
 ## License
 

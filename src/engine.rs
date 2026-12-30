@@ -9,7 +9,7 @@ use anyhow::{Context, Result};
 use std::{
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
-        atomic::{AtomicBool, Ordering::Relaxed},
+        atomic::{AtomicBool, AtomicU64, Ordering::Relaxed},
     },
     thread,
     time::{Duration, Instant},
@@ -35,7 +35,8 @@ struct Live {
 struct Shared {
     live: Mutex<Live>,
     inbox: Arc<Inbox>,
-    talking: AtomicBool,
+    /// Whom the last microphone frame was sent to.
+    talking: AtomicU64,
     stop: AtomicBool,
 }
 
@@ -53,7 +54,7 @@ impl Shared {
             }),
             None => 0,
         };
-        self.talking.store(targets != 0, Relaxed);
+        self.talking.store(targets, Relaxed);
         if targets != 0
             && let Some(room) = &live.room
         {
@@ -66,21 +67,32 @@ impl Shared {
     fn watch_friends(&self) {
         let mut ptt: Option<(Key, Ptt)> = None;
         while !self.stop.load(Relaxed) {
-            let (key, mute_me) = {
-                let config = &self.live().config;
-                (config.game_ptt, config.mute_me)
+            let (key, my_volume) = {
+                let Live { config, room } = &*self.live();
+                let mut volumes = [100; net::ROOM_SIZE];
+                for friend in room.iter().flat_map(|r| r.status.borrow().friends.clone()) {
+                    volumes[friend.slot] = config.volume(&friend.name);
+                }
+                self.inbox.set_volumes(volumes);
+                let my_volume = if config.mute_me {
+                    config.my_volume
+                } else {
+                    100
+                };
+                (config.game_ptt, my_volume)
             };
             if ptt.as_ref().map(|(key, _)| *key) != key {
                 // The old key is released before the new one is used.
                 drop(ptt.take());
                 ptt = key.map(|key| (key, Ptt::new(key)));
             }
-            let friends_speaking = self.inbox.active();
+            let friends_speaking = self.inbox.active() != 0;
             let only_me = match &mut ptt {
                 Some((_, ptt)) => ptt.tick(friends_speaking, Instant::now()),
                 None => !friends_speaking,
             };
-            self.inbox.set_mic_open(only_me || !mute_me);
+            self.inbox
+                .set_mic_volume(if only_me { 100 } else { my_volume });
             thread::sleep(Duration::from_millis(5));
         }
     }
@@ -99,6 +111,28 @@ fn targets(config: &Config, friends: &[Friend], held: impl Fn(Key) -> bool) -> T
         .fold(0, |all, f| all | 1 << f.slot)
 }
 
+/// Who is talking right now, as text; `None` = nobody.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Voices {
+    /// The friends I talk through.
+    pub mine: Option<String>,
+    /// The friends who talk through me.
+    pub friends: Option<String>,
+}
+
+fn names(friends: &[Friend], who: Targets) -> Option<String> {
+    let names: Vec<_> = friends
+        .iter()
+        .filter(|f| who & 1 << f.slot != 0)
+        .map(|f| f.name.as_str())
+        .collect();
+    match names.len() {
+        0 => None,
+        n if n > 1 && n == friends.len() => Some("everyone".into()),
+        _ => Some(names.join(", ")),
+    }
+}
+
 pub struct Engine {
     shared: Arc<Shared>,
     audio: Option<Audio>,
@@ -113,7 +147,7 @@ impl Engine {
         let shared = Arc::new(Shared {
             live: Mutex::new(Live { config, room: None }),
             inbox: Arc::new(Inbox::new(net::ROOM_SIZE)),
-            talking: AtomicBool::new(false),
+            talking: AtomicU64::new(0),
             stop: AtomicBool::new(false),
         });
         let friends_thread = {
@@ -188,12 +222,13 @@ impl Engine {
         live.room.as_ref().map(|room| room.status.borrow().clone())
     }
 
-    pub fn talking(&self) -> bool {
-        self.audio_works() && self.shared.talking.load(Relaxed)
-    }
-
-    pub fn friends_speaking(&self) -> bool {
-        self.shared.inbox.active()
+    pub fn voices(&self) -> Voices {
+        let friends = self.status().unwrap_or_default().friends;
+        let talking = self.shared.talking.load(Relaxed);
+        Voices {
+            mine: names(&friends, if self.audio_works() { talking } else { 0 }),
+            friends: names(&friends, self.shared.inbox.active()),
+        }
     }
 }
 
@@ -218,17 +253,30 @@ impl Drop for Engine {
 mod tests {
     use super::*;
 
+    fn room() -> [Friend; 3] {
+        [(0, "Alice"), (3, "Bob"), (5, "Bob")].map(|(slot, name)| Friend {
+            slot,
+            name: name.into(),
+            ping: None,
+        })
+    }
+
+    #[test]
+    fn voices_are_named() {
+        assert_eq!(names(&room(), 0), None);
+        assert_eq!(names(&room(), 1 << 9), None, "left the room");
+        assert_eq!(names(&room(), 1 | 1 << 3).as_deref(), Some("Alice, Bob"));
+        assert_eq!(names(&room(), net::EVERYONE).as_deref(), Some("everyone"));
+        assert_eq!(names(&room()[..1], net::EVERYONE).as_deref(), Some("Alice"));
+    }
+
     #[test]
     fn targets_follow_the_held_keys() {
         let bob: Key = "F9".parse().unwrap();
         let mut config = Config::default();
         config.friends.insert("Bob".into(), bob);
         config.friends.insert("Offline".into(), bob);
-        let room = [(0, "Alice"), (3, "Bob"), (5, "Bob")].map(|(slot, name)| Friend {
-            slot,
-            name: name.into(),
-            ping: None,
-        });
+        let room = room();
         assert_eq!(targets(&config, &room, |_| false), 0);
         assert_eq!(targets(&config, &room, |k| k == bob), 1 << 3 | 1 << 5);
         assert_eq!(targets(&config, &room, |k| k == Key::F8), net::EVERYONE);

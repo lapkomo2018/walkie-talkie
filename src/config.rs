@@ -14,12 +14,31 @@ pub struct Config {
     pub output: String,
     pub talk_to_all: Key,
     pub game_ptt: Option<Key>,
-    /// Keeps the local voice out of the game while a friend talks.
+    /// Lowers the local voice in the game to `my_volume` while a friend talks.
     pub mute_me: bool,
+    /// Percent.
+    pub my_volume: u8,
     /// The code of the room to enter on start.
     pub room: Option<String>,
+    /// Where on the screen the names of those who talk appear.
+    pub overlay: Corner,
+    /// Installs new versions by itself.
+    pub update: bool,
     /// Friend's name -> key to talk through that friend only.
     pub friends: BTreeMap<String, Key>,
+    /// Friend's name -> how loud the friend is in the game, in percent. Nobody here is at 100.
+    pub volumes: BTreeMap<String, u8>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Corner {
+    Off,
+    #[default]
+    TopLeft,
+    TopRight,
+    BottomLeft,
+    BottomRight,
 }
 
 impl Default for Config {
@@ -31,8 +50,12 @@ impl Default for Config {
             talk_to_all: Key::F8,
             game_ptt: None,
             mute_me: false,
+            my_volume: 0,
             room: None,
+            overlay: Corner::default(),
+            update: true,
             friends: BTreeMap::new(),
+            volumes: BTreeMap::new(),
         }
     }
 }
@@ -77,6 +100,10 @@ impl Config {
         fs::rename(&new, &path).with_context(failed)
     }
 
+    pub fn volume(&self, friend: &str) -> u8 {
+        self.volumes.get(friend).copied().unwrap_or(100)
+    }
+
     /// Whether the key already does something.
     pub fn uses(&self, key: Key) -> bool {
         self.talk_to_all == key
@@ -102,6 +129,7 @@ mod tests {
         config
             .friends
             .insert("Bob = [x]".into(), "Mouse4".parse().unwrap());
+        config.volumes.insert("Bob = [x]".into(), 40);
         let text = toml::to_string(&config).unwrap();
         assert_eq!(toml::from_str::<Config>(&text).unwrap(), config);
         assert_eq!(toml::from_str::<Config>("").unwrap(), Config::default());

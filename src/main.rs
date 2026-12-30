@@ -6,16 +6,26 @@ mod driver;
 mod engine;
 mod keys;
 mod net;
+mod startup;
 mod ui;
+mod update;
 
 use anyhow::{Context, Result, anyhow, ensure};
 use config::Config;
 use eframe::{NativeOptions, egui};
-use std::{io, ptr::null_mut};
+use std::{
+    env, io,
+    process::Command,
+    ptr::null_mut,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering::Relaxed},
+    },
+};
 use ui::App;
 use windows_sys::{
     Win32::{
-        Foundation::{ERROR_ALREADY_EXISTS, GetLastError},
+        Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE},
         System::Threading::CreateMutexW,
         UI::WindowsAndMessaging::{MB_ICONERROR, MessageBoxW},
     },
@@ -32,28 +42,46 @@ fn main() {
 }
 
 fn run() -> Result<()> {
-    only_copy()?;
+    let mutex = only_copy()?;
+    let exe = env::current_exe().context("Could not find the app's own file")?;
+    let hidden = env::args().any(|arg| arg == startup::HIDDEN);
     keys::watch()?;
     let config = Config::load()?;
     let icon = eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png"))?;
     let options = NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_icon(icon)
+            // A window that is about to hide must not take the focus.
+            .with_active(!hidden)
             .with_inner_size([440.0, 720.0])
             .with_min_inner_size([400.0, 200.0]),
         ..Default::default()
     };
+    let restart = Arc::new(AtomicBool::new(false));
+    let start = ui::Start {
+        exe: exe.clone(),
+        hidden,
+        restart: restart.clone(),
+    };
     eframe::run_native(
         "walkie-talkie",
         options,
-        Box::new(|cc| Ok(Box::new(App::new(&cc.egui_ctx, config)?))),
+        Box::new(|cc| Ok(Box::new(App::new(&cc.egui_ctx, config, start)?))),
     )
     .map_err(|e| anyhow!("{e}"))
-    .context("Could not open the window")
+    .context("Could not open the window")?;
+    if restart.load(Relaxed) {
+        // SAFETY: the handle is open and is not used again. The new copy must not find it.
+        unsafe { CloseHandle(mutex) };
+        Command::new(exe)
+            .spawn()
+            .context("Could not start the new version")?;
+    }
+    Ok(())
 }
 
 /// Two copies would send every voice to the game twice.
-fn only_copy() -> Result<()> {
+fn only_copy() -> Result<HANDLE> {
     // SAFETY: the name is a valid string. The handle stays open until the process ends.
     let (mutex, error) = unsafe {
         let mutex = CreateMutexW(std::ptr::null(), 0, w!("Local\\walkie-talkie"));
@@ -67,5 +95,5 @@ fn only_copy() -> Result<()> {
         error != ERROR_ALREADY_EXISTS,
         "The app is already running. Its icon is near the clock."
     );
-    Ok(())
+    Ok(mutex)
 }

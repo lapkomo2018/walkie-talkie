@@ -1,6 +1,6 @@
 //! Buffers that hide the uneven arrival of sound.
 use super::{CHUNK, FRAME, Frame};
-use std::{collections::VecDeque, iter};
+use std::{collections::VecDeque, iter, time::Instant};
 
 /// A longer gap is a new talk burst, not a loss.
 const MAX_LOST: i32 = 20;
@@ -40,8 +40,8 @@ impl Queue {
         self.waited = 0;
     }
 
-    /// Adds the next samples to `sum`. Returns false if there was nothing to play or wait for.
-    pub(super) fn mix(&mut self, sum: &mut [i32; CHUNK]) -> bool {
+    /// Adds the next samples to `sum` at `volume` percent. Returns false if there was nothing to play or wait for.
+    pub(super) fn mix(&mut self, sum: &mut [i32; CHUNK], volume: u8) -> bool {
         self.waited = self.waited.saturating_add(CHUNK);
         let len = self.samples.len();
         // Nothing arrives any more: the burst was shorter than the prebuffer.
@@ -50,7 +50,7 @@ impl Queue {
         if self.playing {
             let next = self.samples.drain(..len.min(CHUNK));
             for (sum, sample) in sum.iter_mut().zip(next) {
-                *sum += i32::from(sample);
+                *sum += i32::from(sample) * i32::from(volume) / 100;
             }
         }
         len > 0
@@ -61,6 +61,9 @@ impl Queue {
 pub(super) struct Slot {
     pub(super) queue: Queue,
     pub(super) next_seq: u32,
+    /// Percent; at 0 the friend is not heard at all.
+    pub(super) volume: u8,
+    pub(super) active_until: Instant,
 }
 
 impl Slot {
