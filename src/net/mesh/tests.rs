@@ -99,8 +99,8 @@ impl Member {
     /// The bit for a friend, found by name the way the window does it.
     fn bit(&self, name: &str) -> Targets {
         let status = self.status.borrow();
-        let friend = status.friends.iter().find(|(_, n)| n == name);
-        1 << friend.expect("not in the room").0
+        let friend = status.friends.iter().find(|f| f.name == name);
+        1 << friend.expect("not in the room").slot
     }
 
     async fn say(&self, targets: Targets, sample: i16) {
@@ -198,8 +198,9 @@ async fn status_follows_the_room() {
     let b = place.join("b").await;
     let c = place.join("b").await;
     meet(&[&a, &b, &c], 10).await;
-    let two = [(1, "b".to_owned()), (2, "b".to_owned())];
-    assert_eq!(a.status.borrow_and_update().friends, two);
+    let status = a.status.borrow_and_update().clone();
+    let friends = status.friends.iter().map(|f| (f.slot, f.name.as_str()));
+    assert_eq!(friends.collect::<Vec<_>>(), [(1, "b"), (2, "b")]);
 
     // Leaving is quick, and the same room can be entered again at once.
     let mut status = b.status.clone();
@@ -212,6 +213,22 @@ async fn status_follows_the_room() {
     meet(&[&a, &b, &c], 5).await;
     a.say(EVERYONE, 1).await;
     b.hears(1).await;
+}
+
+#[tokio::test]
+async fn pings_are_measured() {
+    let place = Place::new();
+    let mut a = place.join("a").await;
+    let b = place.join("b").await;
+    meet(&[&a, &b], 10).await;
+    // Before the first measurement QUIC assumes 333 ms.
+    let limit = Duration::from_millis(100);
+    let measured = a.status.wait_for(|s| {
+        let ping = s.friends.first().and_then(|f| f.ping);
+        ping.is_some_and(|ping| !ping.is_zero() && ping < limit)
+    });
+    let measured = time::timeout(Duration::from_secs(5), measured).await;
+    measured.expect("no ping within this PC").unwrap();
 }
 
 struct NoInternet;

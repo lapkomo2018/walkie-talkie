@@ -2,7 +2,7 @@
 use super::{App, YELLOW, binding::Bind};
 use crate::{
     config,
-    net::{ROOM_SIZE, RoomCode, Status},
+    net::{Friend, ROOM_SIZE, RoomCode, Status},
 };
 use eframe::egui::{self, Align, Button, Color32, Layout, TextEdit, Ui};
 
@@ -84,10 +84,14 @@ impl App {
             "{} of {ROOM_SIZE} in the room",
             status.friends.len() + 1
         ));
-        for (slot, name) in status.friends {
+        for Friend { slot, name, ping } in status.friends {
             ui.push_id(slot, |ui| {
                 ui.horizontal(|ui| {
                     ui.label(&name);
+                    if let Some(ping) = ping {
+                        ui.weak(format!("{} ms", ping.as_millis().max(1)))
+                            .on_hover_text("Ping: the time to this friend and back");
+                    }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         let key = self.config.friends.get(&name).copied();
                         if key.is_some() && ui.button("×").on_hover_text("Remove the key").clicked()

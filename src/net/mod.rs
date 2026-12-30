@@ -44,10 +44,19 @@ const RETRY: Duration = Duration::from_secs(3);
 pub struct Status {
     /// The app has reached the room network, alone or not.
     pub online: bool,
-    /// Linked friends (without me): `Inbox` slot and name, sorted by slot.
-    pub friends: Vec<(usize, String)>,
+    /// Linked friends (without me), sorted by slot.
+    pub friends: Vec<Friend>,
     /// Something the user should know, e.g. the room is full. `None` when all is well.
     pub problem: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Friend {
+    /// The friend's slot in `Inbox`.
+    pub slot: usize,
+    pub name: String,
+    /// The round trip to the friend. `None` until the link has chosen its path.
+    pub ping: Option<Duration>,
 }
 
 /// Stays in the room until `outgoing` closes.

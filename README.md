@@ -19,6 +19,7 @@ Windows may hide the icon under the `^` arrow. Drag it from there to the taskbar
 
 - Everyone is equal. A room lives while anyone is in it.
 - Up to 16 people.
+- The number next to a friend's name is your ping to them. Each of you sees your own pings.
 - The code MUST stay between friends: whoever has it can talk into your microphones.
 
 ## Keys

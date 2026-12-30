@@ -4,7 +4,7 @@ mod members;
 #[cfg(test)]
 mod tests;
 
-use super::{EVERYONE, RoomCode, Status, Targets, board::Board};
+use super::{EVERYONE, Friend, RoomCode, Status, Targets, board::Board};
 use iroh::{
     Endpoint, EndpointId, SecretKey,
     endpoint::{Connection, VarInt},
@@ -58,6 +58,18 @@ struct Link {
     knows: Vec<EndpointId>,
 }
 
+impl Link {
+    fn friend(&self) -> Friend {
+        let paths = self.conn.paths();
+        let path = paths.iter().find(|path| path.is_selected());
+        Friend {
+            slot: self.slot,
+            name: self.name.clone(),
+            ping: path.map(|path| path.rtt()),
+        }
+    }
+}
+
 struct Retry {
     failures: u32,
     at: Instant,
@@ -89,8 +101,8 @@ impl<D: Fn(usize, u32, &[u8]) + Send + Sync + 'static> Mesh<D> {
     /// Shows the state to the window.
     fn publish(&self, state: &State) {
         let friends = state.links.values();
-        let mut friends: Vec<_> = friends.map(|l| (l.slot, l.name.clone())).collect();
-        friends.sort_unstable();
+        let mut friends: Vec<_> = friends.map(Link::friend).collect();
+        friends.sort_unstable_by_key(|f| f.slot);
         let problem = match state.online {
             _ if !friends.is_empty() => None,
             Some(false) => Some(OFFLINE.to_owned()),
@@ -130,9 +142,13 @@ impl<D: Fn(usize, u32, &[u8]) + Send + Sync + 'static> Mesh<D> {
                 Some(incoming) = self.endpoint.accept() => {
                     tasks.spawn(self.clone().answer(incoming));
                 }
-                _ = tick.tick() => for id in self.due() {
-                    tasks.spawn(self.clone().dial(id));
-                },
+                _ = tick.tick() => {
+                    for id in self.due() {
+                        tasks.spawn(self.clone().dial(id));
+                    }
+                    // The pings change all the time.
+                    self.publish(&self.state());
+                }
                 Some(_) = tasks.join_next() => {}
                 () = &mut refresh => break,
             }

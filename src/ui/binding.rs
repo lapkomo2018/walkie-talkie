@@ -64,7 +64,7 @@ impl App {
         let here = self.engine.status().unwrap_or_default().friends;
         self.config
             .friends
-            .retain(|name, k| *k != key || here.iter().any(|(_, n)| n == name));
+            .retain(|name, k| *k != key || here.iter().any(|f| f.name == *name));
         if self.config.uses(key) {
             self.error = Some(format!("The key {key} is already taken"));
             return;

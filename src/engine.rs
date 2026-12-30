@@ -3,7 +3,7 @@ use crate::{
     audio::{self, Audio, Frame, Inbox},
     config::Config,
     keys::{Key, Ptt},
-    net::{self, RoomCode, Status, Targets},
+    net::{self, Friend, RoomCode, Status, Targets},
 };
 use anyhow::{Context, Result};
 use std::{
@@ -86,7 +86,7 @@ impl Shared {
     }
 }
 
-fn targets(config: &Config, friends: &[(usize, String)], held: impl Fn(Key) -> bool) -> Targets {
+fn targets(config: &Config, friends: &[Friend], held: impl Fn(Key) -> bool) -> Targets {
     if friends.is_empty() {
         return 0;
     }
@@ -95,8 +95,8 @@ fn targets(config: &Config, friends: &[(usize, String)], held: impl Fn(Key) -> b
     }
     friends
         .iter()
-        .filter(|(_, name)| config.friends.get(name).is_some_and(|key| held(*key)))
-        .fold(0, |all, (slot, _)| all | 1 << slot)
+        .filter(|f| config.friends.get(&f.name).is_some_and(|key| held(*key)))
+        .fold(0, |all, f| all | 1 << f.slot)
 }
 
 pub struct Engine {
@@ -224,11 +224,11 @@ mod tests {
         let mut config = Config::default();
         config.friends.insert("Bob".into(), bob);
         config.friends.insert("Offline".into(), bob);
-        let room = [
-            (0, "Alice".to_owned()),
-            (3, "Bob".into()),
-            (5, "Bob".into()),
-        ];
+        let room = [(0, "Alice"), (3, "Bob"), (5, "Bob")].map(|(slot, name)| Friend {
+            slot,
+            name: name.into(),
+            ping: None,
+        });
         assert_eq!(targets(&config, &room, |_| false), 0);
         assert_eq!(targets(&config, &room, |k| k == bob), 1 << 3 | 1 << 5);
         assert_eq!(targets(&config, &room, |k| k == Key::F8), net::EVERYONE);
