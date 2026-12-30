@@ -13,8 +13,11 @@ const VOICE_PREBUFFER: usize = 6 * FRAME;
 const VOICE_CAP: usize = 20 * FRAME;
 const MIC_PREBUFFER: usize = 3 * FRAME;
 const MIC_CAP: usize = 10 * FRAME;
-/// Covers the latency of the device and the cable.
-const TAIL: Duration = Duration::from_millis(150);
+/// The way of the last words from here to the game: up to 150 ms in the cable (7168 samples), then
+/// the buffers of Windows and of the game, which nobody reports.
+const TAIL: Duration = Duration::from_millis(300);
+/// A friend who has not finished and is silent for so long is gone.
+const LOST: Duration = Duration::from_secs(1);
 /// Microphone frames that may still hold sound from before the microphone was opened.
 const STALE_FRAMES: usize = 2;
 
@@ -35,7 +38,8 @@ impl Inbox {
             queue: Queue::new(VOICE_PREBUFFER, VOICE_CAP),
             next_seq: 0,
             volume: 100,
-            active_until: Instant::now(),
+            end: None,
+            last_sound: None,
         };
         Self(Mutex::new(Mixer {
             slots: iter::repeat_with(slot).take(slots).collect(),
@@ -60,12 +64,19 @@ impl Inbox {
             && slot.volume > 0
             && slot.push(seq, frame)
         {
-            slot.active_until = now + TAIL;
+            slot.last_sound = Some(now);
         }
     }
 
-    /// The friends who speak, bit `i` for slot `i`: from the first queued frame until the last one
-    /// has left the speakers' buffer.
+    /// The friend in `slot` has said everything before the frame `seq`.
+    pub fn end(&self, slot: usize, seq: u32) {
+        if let Some(slot) = self.lock().slots.get_mut(slot) {
+            slot.end(seq);
+        }
+    }
+
+    /// The friends who speak, bit `i` for slot `i`: from the first queued frame until the
+    /// game has heard the last one.
     pub fn active(&self) -> u64 {
         self.active_at(Instant::now())
     }
@@ -73,7 +84,10 @@ impl Inbox {
     fn active_at(&self, now: Instant) -> u64 {
         (0..)
             .zip(&self.lock().slots)
-            .filter(|(_, slot)| now < slot.active_until)
+            .filter(|(_, slot)| {
+                let wait = if slot.end.is_some() { TAIL } else { LOST };
+                slot.last_sound.is_some_and(|at| now < at + wait)
+            })
             .fold(0, |all, (i, _)| all | 1 << i)
     }
 
@@ -114,7 +128,7 @@ impl Inbox {
         mixer.mic.mix(&mut sum, volume);
         for slot in &mut mixer.slots {
             if slot.queue.mix(&mut sum, slot.volume) && slot.volume > 0 {
-                slot.active_until = now + TAIL;
+                slot.last_sound = Some(now);
             }
         }
         sum.map(|s| s.clamp(i16::MIN.into(), i16::MAX.into()) as i16)
@@ -249,35 +263,89 @@ mod tests {
         assert_eq!((samples[0], samples[3 * PER_FRAME]), (i16::MAX, 20_000));
     }
 
-    #[test]
-    fn active_covers_the_burst_and_its_tail() {
+    /// Plays 10 ms at a time from `start`; `arrives` queues what comes at each moment.
+    /// Returns when the last sound was played and when the friend stopped being active.
+    fn play(start: Instant, arrives: impl Fn(&Inbox, u64, Instant)) -> (u64, u64) {
         let inbox = Inbox::new(1);
-        let start = Instant::now();
-        let at = |ms| start + Duration::from_millis(ms);
-        inbox.push_at(9, 0, &[1; FRAME], start);
-        assert_eq!(inbox.active_at(start), 0, "no such slot");
-
-        inbox.push_at(0, 0, &[1; FRAME], start);
-        assert_eq!(inbox.active_at(start), 1);
-        let mut last = 0;
-        for ms in (0..1000).step_by(10) {
-            if mix(&inbox, 1, at(ms)).iter().any(|&s| s != 0) {
+        let (mut last, mut active) = (0, 0);
+        for ms in (0..5000).step_by(10) {
+            let now = start + Duration::from_millis(ms);
+            arrives(&inbox, ms, now);
+            if mix(&inbox, 1, now).iter().any(|&s| s != 0) {
                 last = ms;
             }
-            assert_eq!(inbox.active_at(at(ms)) != 0, ms < last + 150, "{ms}");
-            if last == 0 {
-                assert!(ms < 100, "the burst was not played");
+            if inbox.active_at(now) != 0 {
+                assert!(
+                    active + 10 >= ms,
+                    "let go at {active} and came back at {ms}"
+                );
+                active = ms;
             }
         }
+        (last, active)
+    }
+
+    const TAIL_MS: u64 = TAIL.as_millis() as u64;
+    const LOST_MS: u64 = LOST.as_millis() as u64;
+
+    #[test]
+    fn active_until_the_last_words_are_played() {
+        let start = Instant::now();
+        // The end is known long before the words are played, and comes several times.
+        let (last, active) = play(start, |inbox, ms, now| match ms {
+            0 => (0..15).for_each(|seq| inbox.push_at(0, seq, &[1; FRAME], now)),
+            10..50 => inbox.end(0, 16),
+            _ => {}
+        });
+        assert_eq!((last, active), (140, 140 + TAIL_MS - 10));
     }
 
     #[test]
-    fn active_ends_when_the_output_stalls() {
-        let inbox = Inbox::new(1);
+    fn a_stalled_network_does_not_end_the_words() {
         let start = Instant::now();
-        inbox.push_at(0, 0, &[1; FRAME], start);
-        assert_eq!(inbox.active_at(start + Duration::from_millis(100)), 1);
-        assert_eq!(inbox.active_at(start + Duration::from_millis(150)), 0);
+        let (last, active) = play(start, |inbox, ms, now| match ms {
+            0..200 | 1000..1200 => {
+                let seq = (ms % 800 / 10) as u32;
+                inbox.push_at(0, seq, &[1; FRAME], now);
+            }
+            1200 => inbox.end(0, 40),
+            _ => {}
+        });
+        assert!((1200..1300).contains(&last), "{last}");
+        assert_eq!(active, last + TAIL_MS - 10);
+    }
+
+    #[test]
+    fn a_friend_who_vanishes_is_let_go() {
+        let start = Instant::now();
+        let (last, active) = play(start, |inbox, ms, now| {
+            if ms == 0 {
+                (0..15).for_each(|seq| inbox.push_at(0, seq, &[1; FRAME], now));
+            }
+        });
+        assert_eq!((last, active), (140, 140 + LOST_MS - 10));
+    }
+
+    #[test]
+    fn an_old_end_does_not_end_new_words() {
+        let start = Instant::now();
+        let inbox = Inbox::new(1);
+        let after = start + TAIL;
+        inbox.push_at(9, 0, &[1; FRAME], start);
+        assert_eq!(inbox.active_at(start), 0, "no such slot");
+        inbox.push_at(0, 8, &[1; FRAME], start);
+        inbox.end(0, 10);
+        assert_eq!(inbox.active_at(after), 0);
+        inbox.push_at(0, 9, &[1; FRAME], start);
+        assert_eq!(inbox.active_at(after), 0, "a late frame of the same words");
+        inbox.push_at(0, 12, &[1; FRAME], start);
+        inbox.end(0, 10);
+        assert_eq!(inbox.active_at(after), 1);
+        inbox.push_at(0, 5000, &[1; FRAME], start);
+        inbox.end(0, 5001);
+        // The friend has restarted the app and counts from the beginning.
+        inbox.push_at(0, 2, &[1; FRAME], start);
+        assert_eq!(inbox.active_at(after), 1);
     }
 
     #[test]
@@ -323,8 +391,8 @@ mod tests {
             "a muted friend does not count as speaking"
         );
         inbox.set_volumes([0; 3]);
-        mix(&inbox, 1, Instant::now() + 2 * TAIL);
-        assert_eq!(inbox.active_at(Instant::now() + TAIL), 0);
+        mix(&inbox, 1, Instant::now() + LOST);
+        assert_eq!(inbox.active_at(Instant::now() + LOST), 0);
     }
 
     #[test]

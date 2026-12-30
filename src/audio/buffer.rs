@@ -63,7 +63,10 @@ pub(super) struct Slot {
     pub(super) next_seq: u32,
     /// Percent; at 0 the friend is not heard at all.
     pub(super) volume: u8,
-    pub(super) active_until: Instant,
+    /// The number of the first frame after the last words, once it is known.
+    pub(super) end: Option<u32>,
+    /// When something was last queued or played.
+    pub(super) last_sound: Option<Instant>,
 }
 
 impl Slot {
@@ -83,6 +86,17 @@ impl Slot {
         };
         self.queue.push(lost, frame);
         self.next_seq = seq.wrapping_add(1);
+        // Only a frame that was late may come after the end of its own words.
+        self.end = self
+            .end
+            .filter(|end| (-MAX_LATE..0).contains(&seq.wrapping_sub(*end).cast_signed()));
         true
+    }
+
+    /// Remembers that the words before the frame `seq` were the last ones, unless newer have come.
+    pub(super) fn end(&mut self, seq: u32) {
+        if seq.wrapping_sub(self.next_seq).cast_signed() >= 0 {
+            self.end = Some(seq);
+        }
     }
 }

@@ -36,6 +36,8 @@ pub type Targets = u64;
 pub const EVERYONE: Targets = u64::MAX;
 
 const ALPN: &[u8] = b"walkie-talkie/1";
+/// The packet after the last words. Versions that do not know it skip it.
+const OVER: &[u8] = &[];
 const HANDSHAKE: Duration = Duration::from_secs(10);
 const RETRY: Duration = Duration::from_secs(3);
 
@@ -59,11 +61,11 @@ pub struct Friend {
     pub ping: Option<Duration>,
 }
 
-/// Stays in the room until `outgoing` closes.
+/// Stays in the room until `outgoing` closes. No frame means that the words are over.
 pub async fn run(
     room: RoomCode,
     my_name: String,
-    mut outgoing: mpsc::Receiver<(Targets, Frame)>,
+    mut outgoing: mpsc::Receiver<(Targets, Option<Frame>)>,
     inbox: Arc<Inbox>,
     status: watch::Sender<Status>,
 ) -> Result<()> {
@@ -87,6 +89,9 @@ pub async fn run(
         let listeners = (0..ROOM_SIZE).map(|_| Listener::new());
         let listeners = Mutex::new(listeners.collect::<Result<Vec<_>>>()?);
         let deliver = move |slot: usize, seq: u32, packet: &[u8]| {
+            if packet == OVER {
+                return inbox.end(slot, seq.wrapping_mul(2));
+            }
             let mut listeners = listeners.lock().unwrap_or_else(PoisonError::into_inner);
             let frames = listeners.get_mut(slot).and_then(|l| l.decode(packet));
             for (i, frame) in (0..).zip(frames.iter().flatten()) {
@@ -97,7 +102,11 @@ pub async fn run(
         let (packets, voice) = mpsc::channel(1);
         let compress = async move {
             while let Some((targets, frame)) = outgoing.recv().await {
-                if let Some(packet) = speaker.encode(targets, &frame)
+                let packet = match frame {
+                    Some(frame) => speaker.encode(targets, &frame),
+                    None => Some(OVER.to_vec()),
+                };
+                if let Some(packet) = packet
                     && packets.send((targets, packet)).await.is_err()
                 {
                     break;

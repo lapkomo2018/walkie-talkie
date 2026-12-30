@@ -30,6 +30,8 @@ Tick **Start with Windows, near the clock** to have it always ready.
 - **Next to a friend's name**: through that friend only.
 - **Push-to-talk key in your game**: the key that the app holds while a friend talks through you. If the game uses voice activation, leave it empty.
 
+Everything you say before you release the key is played to the end: the app of your friend releases push-to-talk only after your last words.
+
 While a friend talks, the game hears both of you, even if you are not holding push-to-talk yourself.
 To let the friend be heard better, tick **Lower my voice in the game while a friend talks** and choose how much of it stays. At 0% the game hears only the friend.
 If you hold push-to-talk yourself at that moment, both are heard.

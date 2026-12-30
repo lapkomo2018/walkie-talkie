@@ -21,8 +21,50 @@ use tokio::{
     time,
 };
 
+/// How many times friends are told that my words are over: packets get lost.
+const GOODBYES: u32 = 5;
+
+/// What to do with the microphone's frames while keys go down and up.
+#[derive(Default)]
+struct Speech {
+    /// Whom I talked to last, and when their keys were last seen held.
+    last: Option<(Targets, Instant)>,
+    /// Who should learn that my words to them are over, and how many more times.
+    over: (Targets, u32),
+}
+
+impl Speech {
+    /// Returns who gets a frame recorded at `recorded`, and who gets the news that the words are over.
+    fn next(&mut self, held: Targets, recorded: Instant, now: Instant) -> (Targets, Targets) {
+        let before = self.last.map_or(0, |(targets, _)| targets);
+        let talking = match self.last {
+            _ if held != 0 => {
+                self.last = Some((held, now));
+                held
+            }
+            // Said before the key went up, but still on its way from the microphone.
+            Some((targets, at)) if recorded <= at => targets,
+            _ => {
+                self.last = None;
+                0
+            }
+        };
+        let (over, times) = &mut self.over;
+        if *times == 0 {
+            *over = 0;
+        }
+        if before & !talking != 0 {
+            *over |= before;
+            *times = GOODBYES;
+        }
+        *over &= !talking;
+        *times = times.saturating_sub(1);
+        (talking, *over)
+    }
+}
+
 struct Room {
-    outgoing: mpsc::Sender<(Targets, Frame)>,
+    outgoing: mpsc::Sender<(Targets, Option<Frame>)>,
     status: watch::Receiver<Status>,
 }
 
@@ -45,21 +87,24 @@ impl Shared {
         self.live.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Sends a microphone frame to the friends whose keys are held.
-    fn on_frame(&self, frame: &Frame) {
+    /// Sends a microphone frame to the friends whose keys were held when it was recorded.
+    fn on_frame(&self, frame: &Frame, recorded: Instant, speech: &mut Speech) {
         let live = self.live();
-        let targets = match &live.room {
+        let held = match &live.room {
             Some(room) => targets(&live.config, &room.status.borrow().friends, |key| {
                 key.held()
             }),
             None => 0,
         };
-        self.talking.store(targets, Relaxed);
-        if targets != 0
-            && let Some(room) = &live.room
-        {
-            // A full queue means that the network is behind; late voice is useless.
-            let _ = room.outgoing.try_send((targets, *frame));
+        let (talking, over) = speech.next(held, recorded, Instant::now());
+        self.talking.store(talking, Relaxed);
+        let Some(room) = &live.room else { return };
+        // A full queue means that the network is behind; late voice is useless.
+        if talking != 0 {
+            let _ = room.outgoing.try_send((talking, Some(*frame)));
+        }
+        if over != 0 {
+            let _ = room.outgoing.try_send((over, None));
         }
     }
 
@@ -177,11 +222,12 @@ impl Engine {
             (config.mic.clone(), config.output.clone())
         };
         let shared = self.shared.clone();
+        let mut speech = Speech::default();
         self.audio = Some(audio::start(
             &mic,
             &output,
             self.shared.inbox.clone(),
-            move |frame| shared.on_frame(frame),
+            move |frame, recorded| shared.on_frame(frame, recorded, &mut speech),
         )?);
         Ok(())
     }
@@ -268,6 +314,33 @@ mod tests {
         assert_eq!(names(&room(), 1 | 1 << 3).as_deref(), Some("Alice, Bob"));
         assert_eq!(names(&room(), net::EVERYONE).as_deref(), Some("everyone"));
         assert_eq!(names(&room()[..1], net::EVERYONE).as_deref(), Some("Alice"));
+    }
+
+    #[test]
+    fn everything_said_before_the_release_is_sent_and_then_ended() {
+        let start = Instant::now();
+        let ms = |ms| start + Duration::from_millis(ms);
+        let mut speech = Speech::default();
+        assert_eq!(speech.next(0, ms(0), ms(30)), (0, 0));
+        assert_eq!(speech.next(1, ms(10), ms(40)), (1, 0));
+        assert_eq!(speech.next(0, ms(20), ms(50)), (1, 0), "just released");
+        assert_eq!(speech.next(0, ms(40), ms(70)), (1, 0));
+        for _ in 0..GOODBYES {
+            assert_eq!(speech.next(0, ms(50), ms(80)), (0, 1));
+        }
+        assert_eq!(speech.next(0, ms(60), ms(90)), (0, 0));
+    }
+
+    #[test]
+    fn words_for_one_friend_never_reach_another() {
+        let now = Instant::now();
+        let mut speech = Speech::default();
+        assert_eq!(speech.next(0b11, now, now), (0b11, 0));
+        assert_eq!(speech.next(0b10, now, now), (0b10, 0b01), "one key went up");
+        assert_eq!(speech.next(0b01, now, now), (0b01, 0b10));
+        assert_eq!(speech.next(0b11, now, now), (0b11, 0), "talking again");
+        speech.next(0b010, now, now);
+        assert_eq!(speech.next(0b100, now, now), (0b100, 0b011));
     }
 
     #[test]

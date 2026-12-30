@@ -7,7 +7,8 @@ use super::{
 };
 use anyhow::{Context, Result, anyhow, bail};
 use cpal::{
-    Device, ErrorKind, FromSample, I24, Sample, SampleFormat, SizedSample, Stream, StreamConfig,
+    Device, ErrorKind, FromSample, I24, InputCallbackInfo, Sample, SampleFormat, SizedSample,
+    Stream, StreamConfig,
     traits::{DeviceTrait, HostTrait, StreamTrait},
 };
 use std::{
@@ -16,8 +17,11 @@ use std::{
         Arc,
         atomic::{AtomicBool, Ordering::Relaxed},
     },
-    time::Instant,
+    time::{Duration, Instant},
 };
+
+/// No microphone is this late; a driver that says so is wrong.
+const MAX_AGE: Duration = Duration::from_millis(500);
 
 /// Runs `$body` with `$T` set to the sample type of `$format`.
 macro_rules! with_sample_type {
@@ -37,7 +41,7 @@ fn capture<T: SizedSample>(
     config: StreamConfig,
     inbox: Arc<Inbox>,
     failed: Arc<AtomicBool>,
-    mut on_frame: impl FnMut(&Frame) + Send + 'static,
+    mut on_frame: impl FnMut(&Frame, Instant) + Send + 'static,
 ) -> Result<Stream, cpal::Error>
 where
     f32: FromSample<T>,
@@ -46,7 +50,11 @@ where
     let mut resampler = Resampler::new(config.sample_rate, RATE);
     let mut frame = [0; FRAME];
     let mut len = 0;
-    let callback = move |data: &[T], _: &_| {
+    let callback = move |data: &[T], info: &InputCallbackInfo| {
+        let time = info.timestamp();
+        let age = time.callback.duration_since(time.capture).min(MAX_AGE);
+        let now = Instant::now();
+        let recorded = now.checked_sub(age).unwrap_or(now);
         let mut mono = data
             .chunks_exact(channels)
             .map(|all| all.iter().map(|&s| f32::from_sample(s)).sum::<f32>() / channels as f32);
@@ -56,7 +64,7 @@ where
             if len == FRAME {
                 len = 0;
                 inbox.push_mic(&frame);
-                on_frame(&frame);
+                on_frame(&frame, recorded);
             }
         }
     };
@@ -108,12 +116,12 @@ impl Audio {
 }
 
 /// Starts capture and playback. `mic` and `output` are parts of device names; an empty `mic` means the default one.
-/// `on_frame` gets every microphone frame and must not block.
+/// `on_frame` gets every microphone frame with the time when it was recorded, and must not block.
 pub fn start(
     mic: &str,
     output: &str,
     inbox: Arc<Inbox>,
-    on_frame: impl FnMut(&Frame) + Send + 'static,
+    on_frame: impl FnMut(&Frame, Instant) + Send + 'static,
 ) -> Result<Audio> {
     let failed = Arc::new(AtomicBool::new(false));
     let host = cpal::default_host();
