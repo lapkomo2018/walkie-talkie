@@ -1,0 +1,58 @@
+# walkie-talkie
+
+Hold a key and talk, and your voice comes out of the in-game microphone on your friends' PCs.
+Works over the internet, with no server of your own and no host PC. Windows only.
+
+## Getting started
+
+1. Run `walkie-talkie.exe`. It installs the virtual microphone [VB-CABLE](https://vb-audio.com/Cable/) by itself. Windows will ask you to confirm.
+2. Create a room and send the code to your friends. They paste it into their app.
+3. In the game, choose the microphone `CABLE Output` once. In Discord, choose your real one.
+
+Your own microphone also reaches the game through the app, so keep it running while you play.
+Next time the app enters the same room by itself.
+
+## Rooms
+
+- Everyone is equal. A room lives while anyone is in it.
+- Up to 16 people.
+- The code MUST stay between friends: whoever has it can talk into your microphones.
+
+## Keys
+
+- **Talk to everyone**: through everyone in the room. `F8` by default.
+- **Next to a friend's name**: through that friend only.
+- **Push-to-talk key in your game**: the key that the app holds while a friend talks through you. If the game uses voice activation, leave it empty.
+
+While a friend talks, the game hears both of you, even if you are not holding push-to-talk yourself.
+To let it hear only the friend, tick **Mute me in the game while a friend talks**.
+If you hold push-to-talk yourself at that moment, both are heard.
+
+## Troubleshooting
+
+- A key does nothing in the game: if the game runs as administrator, run the app as administrator too.
+- The app presses push-to-talk in software. Some anti-cheats may ignore that or treat it as a violation. Check the rules of your game or use its voice activation.
+- Push-to-talk types a letter into a chat or a browser: the app presses it in whichever window is active. In the game, choose a key that types nothing, such as `F9`.
+- The settings are in `%APPDATA%\walkie-talkie\config.toml`.
+
+## How it connects
+
+The room code is an Ed25519 key. It signs a public record with the ids of a few members, kept by the [n0](https://n0.computer) service.
+A newcomer reads the record and calls the members through [iroh](https://github.com/n0-computer/iroh), and everyone links to everyone.
+The voice is compressed with Opus and encrypted. It goes directly or, if a router prevents that, through an n0 relay.
+On a direct link, friends can see each other's IP addresses.
+
+## Building
+
+You need Rust and CMake.
+
+```powershell
+cargo build --release
+```
+
+## License
+
+[PolyForm Noncommercial 1.0.0](LICENSE.md): free to use, change and share for any noncommercial purpose.
+Commercial use needs a separate paid license. To get one, contact [the author](https://github.com/lapkomo2018).
+
+VB-CABLE is a separate product of VB-Audio with its own license. The app downloads it from their site.
