@@ -27,6 +27,8 @@ pub struct Stats {
     pub invalid: Counter,
     pub send_drops: Counter,
     pub receive_drops: Counter,
+    pub capture_drops: Counter,
+    pub busy_chunks: Counter,
     pub xruns: Counter,
 }
 

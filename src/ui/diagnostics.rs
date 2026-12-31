@@ -56,6 +56,14 @@ impl App {
                     "Send / receive drops",
                     format!("{} / {}", stats.send_drops.get(), stats.receive_drops.get()),
                 ),
+                (
+                    "Capture frames dropped",
+                    stats.capture_drops.get().to_string(),
+                ),
+                (
+                    "Mixer busy (2.5 ms chunks)",
+                    stats.busy_chunks.get().to_string(),
+                ),
                 ("Device xruns", stats.xruns.get().to_string()),
             ] {
                 ui.horizontal(|ui| {
