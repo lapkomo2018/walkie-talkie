@@ -6,12 +6,17 @@ use iroh::{
     EndpointId, Signature,
     endpoint::{Connection, ConnectionError, Incoming, RecvStream, SendStream, Side},
 };
-use std::sync::Arc;
+use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering::Relaxed},
+};
 use tokio::time;
 
 /// Keeps signatures made for this purpose from meaning anything elsewhere.
 pub(super) const PROOF: &[u8] = b"walkie-talkie/1 member ";
 const MAX_NAME: usize = 32;
+/// Numbers the connections. `stable_id` is an address, which a later connection may get again.
+static CONNECTIONS: AtomicUsize = AtomicUsize::new(0);
 
 /// A handshake that succeeded.
 struct Entered {
@@ -111,6 +116,7 @@ impl<D: Fn(usize, usize, u32, &[u8]) + Send + Sync + 'static> Mesh<D> {
             mut recv,
             greeting,
         } = entered;
+        let number = CONNECTIONS.fetch_add(1, Relaxed);
         let tell_members = async {
             send.write_all(&greeting).await?;
             let mut linked = self.linked.subscribe();
@@ -142,7 +148,7 @@ impl<D: Fn(usize, usize, u32, &[u8]) + Send + Sync + 'static> Mesh<D> {
                     .get(&id)
                     .is_some_and(|l| l.conn.stable_id() == conn.stable_id());
                 if let Some((seq, voice)) = packet.split_first_chunk().filter(|_| linked) {
-                    (self.deliver)(slot, conn.stable_id(), u32::from_le_bytes(*seq), voice);
+                    (self.deliver)(slot, number, u32::from_le_bytes(*seq), voice);
                 }
             }
         };
