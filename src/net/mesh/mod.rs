@@ -32,6 +32,7 @@ pub(super) struct Mesh<D> {
     name: String,
     status: watch::Sender<Status>,
     deliver: D,
+    stats: Arc<crate::audio::Stats>,
     state: Mutex<State>,
     /// Ids of everyone we are linked to, for telling the others.
     linked: watch::Sender<Vec<EndpointId>>,
@@ -83,6 +84,7 @@ impl<D: Fn(usize, usize, u32, &[u8]) + Send + Sync + 'static> Mesh<D> {
         name: String,
         status: watch::Sender<Status>,
         deliver: D,
+        stats: Arc<crate::audio::Stats>,
     ) -> Arc<Self> {
         Arc::new(Self {
             endpoint,
@@ -90,6 +92,7 @@ impl<D: Fn(usize, usize, u32, &[u8]) + Send + Sync + 'static> Mesh<D> {
             name,
             status,
             deliver,
+            stats,
             state: Mutex::default(),
             linked: watch::Sender::default(),
         })
@@ -166,7 +169,12 @@ impl<D: Fn(usize, usize, u32, &[u8]) + Send + Sync + 'static> Mesh<D> {
                 let seq = sequences.next(link.slot, voice);
                 let packet = [&seq.to_le_bytes(), voice].concat();
                 // A dead link is noticed by the task that reads from it.
-                let _ = link.conn.send_datagram(packet.into());
+                let size = packet.len() as u64;
+                if link.conn.send_datagram(packet.into()).is_ok() {
+                    self.stats.sent_bytes.add(size);
+                } else {
+                    self.stats.send_drops.add(1);
+                }
             }
         }
     }

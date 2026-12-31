@@ -1,5 +1,6 @@
 //! The window.
 mod binding;
+mod diagnostics;
 mod overlay;
 mod room;
 mod settings;
@@ -191,6 +192,7 @@ impl eframe::App for App {
                     self.games(ui);
                     self.microphone(ui);
                     self.app(ui);
+                    self.diagnostics(ui);
                 });
             });
     }

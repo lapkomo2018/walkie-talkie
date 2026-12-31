@@ -78,6 +78,7 @@ impl Place {
             name.to_owned(),
             show,
             deliver,
+            Arc::default(),
         );
         let (voice, outgoing) = mpsc::channel(20);
         let stay = tokio::spawn(mesh.clone().stay(outgoing, self.board.clone()));
@@ -254,7 +255,14 @@ async fn missing_internet_is_reported() {
     let (show, mut status) = watch::channel(Status::default());
     let (voice, outgoing) = mpsc::channel(1);
     let endpoint = place.endpoint().await;
-    let mesh = Mesh::new(endpoint, place.room, "a".to_owned(), show, |_, _, _, _| {});
+    let mesh = Mesh::new(
+        endpoint,
+        place.room,
+        "a".to_owned(),
+        show,
+        |_, _, _, _| {},
+        Arc::default(),
+    );
     let stay = tokio::spawn(mesh.stay(outgoing, NoInternet));
     status.changed().await.unwrap();
     let shown = status.borrow_and_update().clone();

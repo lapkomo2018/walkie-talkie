@@ -3,10 +3,12 @@ mod buffer;
 mod devices;
 mod inbox;
 mod resampler;
+mod stats;
 mod streams;
 
 pub use devices::devices;
 pub use inbox::Inbox;
+pub use stats::Stats;
 pub use streams::{Audio, start};
 
 pub const RATE: u32 = 48_000;
