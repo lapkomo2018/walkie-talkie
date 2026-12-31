@@ -1,6 +1,6 @@
 [package]
 name = "walkie-talkie"
-version = "0.3.0"
+version = "0.3.1"
 edition = "2024"
 description = "Push-to-talk that speaks through your friends' in-game microphones"
 license = "PolyForm-Noncommercial-1.0.0"
