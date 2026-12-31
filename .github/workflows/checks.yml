@@ -1,0 +1,13 @@
+# Checks every pull request when it is opened and after each push to it.
+name: Checks
+on: pull_request
+permissions:
+  contents: read
+jobs:
+  checks:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets --locked -- -D warnings
+      - run: cargo test --locked
