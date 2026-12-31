@@ -27,7 +27,7 @@ impl Tray {
             &MenuItem::with_id(EXIT, "Exit", true, None),
         ])?;
         let icon = TrayIconBuilder::new()
-            .with_tooltip("walkie-talkie")
+            .with_tooltip("Walkie-Talkie")
             .with_icon(Icon::from_resource(ICON, None)?)
             .with_menu(Box::new(menu))
             .with_menu_on_left_click(false)

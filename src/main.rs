@@ -37,7 +37,7 @@ fn main() {
     if let Err(e) = run() {
         let text: Vec<u16> = format!("{e:#}\0").encode_utf16().collect();
         // SAFETY: both strings end with a zero and live until the call returns.
-        unsafe { MessageBoxW(null_mut(), text.as_ptr(), w!("walkie-talkie"), MB_ICONERROR) };
+        unsafe { MessageBoxW(null_mut(), text.as_ptr(), w!("Walkie-Talkie"), MB_ICONERROR) };
         std::process::exit(1);
     }
 }
@@ -65,7 +65,7 @@ fn run() -> Result<()> {
         restart: restart.clone(),
     };
     eframe::run_native(
-        "walkie-talkie",
+        "Walkie-Talkie",
         options,
         Box::new(|cc| Ok(Box::new(App::new(&cc.egui_ctx, config, start)?))),
     )

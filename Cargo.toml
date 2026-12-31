@@ -2,6 +2,7 @@
 name = "walkie-talkie"
 version = "0.3.0"
 edition = "2024"
+description = "Push-to-talk that speaks through your friends' in-game microphones"
 license = "PolyForm-Noncommercial-1.0.0"
 repository = "https://github.com/lapkomo2018/walkie-talkie"
 

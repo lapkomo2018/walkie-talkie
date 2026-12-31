@@ -20,4 +20,4 @@ jobs:
         run: grep -q "^version = \"${TAG#v}\"" Cargo.toml
       - run: cargo test --release --locked
       - run: cargo build --release --locked
-      - run: gh release create "$TAG" target/release/walkie-talkie.exe --verify-tag --generate-notes
+      - run: gh release create "$TAG" target/release/walkie-talkie.exe --verify-tag --generate-notes --title "Walkie-Talkie ${TAG#v}"
