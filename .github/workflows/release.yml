@@ -13,11 +13,16 @@ jobs:
         shell: bash
     env:
       GH_TOKEN: ${{ github.token }}
+      UPDATE_PUBLIC_KEY: ${{ vars.UPDATE_PUBLIC_KEY }}
       TAG: ${{ github.ref_name }}
     steps:
       - uses: actions/checkout@v4
       - name: Check that the tag is the version in Cargo.toml
         run: grep -q "^version = \"${TAG#v}\"" Cargo.toml
       - run: cargo test --release --locked
-      - run: cargo build --release --locked
-      - run: gh release create "$TAG" target/release/walkie-talkie.exe --verify-tag --generate-notes
+      - run: cargo build --release --locked --bin walkie-talkie --example sign
+      - name: Sign the executable and verify the embedded key
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: target/release/examples/sign.exe target/release/walkie-talkie.exe
+      - run: gh release create "$TAG" target/release/walkie-talkie.exe target/release/walkie-talkie.exe.sig --verify-tag --generate-notes

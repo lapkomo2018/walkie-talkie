@@ -76,6 +76,16 @@ cargo build --release
 
 GitHub checks every pull request with `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test`.
 
+Automatic updates require a detached Ed25519 signature over the version and the executable.
+A local build without an embedded public key skips automatic updates. Older clients do not check
+signatures. Install the first trusted signed build manually.
+
+Before the first signed release, run `cargo run --locked --example sign -- keygen "$HOME/walkie-release.key"` on a trusted machine.
+Store the printed public value as the Actions variable `UPDATE_PUBLIC_KEY` and the contents of the private file
+as the Actions secret `UPDATE_SIGNING_KEY`. Keep the private file outside this repository, backed up and private.
+Restrict release tags to trusted maintainers. Keep the same key across versions. Changing it requires a manual install.
+The signing step checks the key pair and publishes `walkie-talkie.exe.sig` beside the executable.
+
 To publish a release, set the version in `Cargo.toml`, commit, and push a tag like `v1.2.3`. GitHub builds the program and attaches it.
 
 ## Code
