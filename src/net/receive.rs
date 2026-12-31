@@ -10,6 +10,7 @@ const WINDOW: usize = 4;
 const MAX_CONCEAL: u32 = 3;
 
 pub(super) struct Datagram {
+    pub at: Instant,
     pub slot: usize,
     pub connection: usize,
     pub seq: u32,
@@ -29,19 +30,20 @@ struct Reorder {
 }
 
 impl Reorder {
-    fn insert(&mut self, seq: u32, data: Vec<u8>, at: Instant) {
+    fn insert(&mut self, seq: u32, data: Vec<u8>, at: Instant) -> bool {
         if self
             .next
             .is_some_and(|n| seq.wrapping_sub(n).cast_signed() < 0)
             || self.pending.iter().any(|p| p.seq == seq)
         {
-            return;
+            return false;
         }
         // A new connection can resume mid-stream. Allow a predecessor to catch up.
         if self.next.is_none() && seq == 1 && self.pending.is_empty() {
             self.next = Some(seq);
         }
         self.pending.push(Packet { seq, at, data });
+        true
     }
 
     /// None inside the pair requests one packet of Opus loss concealment.
@@ -78,11 +80,27 @@ struct Voice {
 
 impl Voice {
     fn drain(&mut self, now: Instant, inbox: &Inbox, slot: usize) {
-        while let Some((seq, data)) = self.order.pop(now) {
+        loop {
+            let expected = self.order.next;
+            let Some((seq, data)) = self.order.pop(now) else {
+                break;
+            };
+            if let Some(n) = expected {
+                inbox.stats.missing.add(u64::from(seq.wrapping_sub(n)));
+            }
+            let concealed = data.is_none();
             let frames = match data {
                 Some(packet) => self.decoder.decode(&packet),
                 None => self.decoder.conceal(),
             };
+            if frames.is_none() {
+                inbox.stats.invalid.add(1);
+            } else if concealed {
+                inbox.stats.concealed.add(1);
+                inbox.stats.missing.add(1);
+            } else {
+                inbox.stats.decoded.add(1);
+            }
             for (i, frame) in (0..).zip(frames.iter().flatten()) {
                 inbox.push(slot, seq.wrapping_mul(2).wrapping_add(i), frame);
             }
@@ -97,25 +115,37 @@ pub(super) async fn play(mut incoming: mpsc::Receiver<Datagram>, inbox: &Inbox) 
     loop {
         tokio::select! {
             packet = incoming.recv() => {
-                let Some(Datagram {slot, connection, seq, data}) = packet else {return Ok(())};
+                let Some(Datagram { at, slot, connection, seq, data }) = packet else {
+                    return Ok(());
+                };
                 let entry = &mut voices[slot];
                 if entry.as_ref().is_none_or(|v| v.connection != connection) {
-                    *entry = Some(Voice {connection, decoder: Listener::new()?, order: Reorder::default()});
+                    *entry = Some(Voice {
+                        connection,
+                        decoder: Listener::new()?,
+                        order: Reorder::default(),
+                    });
                     inbox.reset_voice(slot);
                 }
-                let Some(v) = entry else {continue};
+                let Some(v) = entry else { continue };
                 if data == OVER {
                     inbox.end(slot, seq.wrapping_mul(2));
                 } else {
                     let now = Instant::now();
-                    v.order.insert(seq, data, now);
+                    if v.order.insert(seq, data, at) {
+                        inbox.arrived(slot, seq, at);
+                    } else {
+                        inbox.stats.rejected.add(1);
+                    }
                     v.drain(now, inbox, slot);
                 }
             }
             _ = timer.tick(), if voices.iter().flatten().any(|v| !v.order.pending.is_empty()) => {
                 let now = Instant::now();
                 for (slot, entry) in voices.iter_mut().enumerate() {
-                    if let Some(v) = entry {v.drain(now, inbox, slot);}
+                    if let Some(v) = entry {
+                        v.drain(now, inbox, slot);
+                    }
                 }
             }
         }

@@ -46,6 +46,7 @@ fn capture<T: SizedSample>(
 where
     f32: FromSample<T>,
 {
+    let stats = inbox.stats.clone();
     let channels = usize::from(config.channels);
     let mut resampler = Resampler::new(config.sample_rate, RATE);
     let mut frame = [0; FRAME];
@@ -68,7 +69,7 @@ where
             }
         }
     };
-    device.build_input_stream(config, callback, report(failed), None)
+    device.build_input_stream(config, callback, report(failed, stats), None)
 }
 
 fn playback<T: SizedSample + FromSample<f32>>(
@@ -77,6 +78,7 @@ fn playback<T: SizedSample + FromSample<f32>>(
     inbox: Arc<Inbox>,
     failed: Arc<AtomicBool>,
 ) -> Result<Stream, cpal::Error> {
+    let stats = inbox.stats.clone();
     let channels = usize::from(config.channels);
     let mut resampler = Resampler::new(RATE, config.sample_rate);
     let mut mixed = iter::repeat_with(move || inbox.mix(Instant::now()))
@@ -88,12 +90,18 @@ fn playback<T: SizedSample + FromSample<f32>>(
             all.fill(T::from_sample(sample));
         }
     };
-    device.build_output_stream(config, callback, report(failed), None)
+    device.build_output_stream(config, callback, report(failed, stats), None)
 }
 
 /// Remembers that a stream has stopped.
-fn report(failed: Arc<AtomicBool>) -> impl FnMut(cpal::Error) + Send + 'static {
+fn report(
+    failed: Arc<AtomicBool>,
+    stats: Arc<super::Stats>,
+) -> impl FnMut(cpal::Error) + Send + 'static {
     move |e| {
+        if matches!(e.kind(), ErrorKind::Xrun) {
+            stats.xruns.add(1);
+        }
         // The stream goes on after these.
         if !matches!(e.kind(), ErrorKind::Xrun | ErrorKind::RealtimeDenied) {
             failed.store(true, Relaxed);

@@ -101,8 +101,8 @@ impl Shared {
         self.talking.store(talking, Relaxed);
         let Some(room) = &live.room else { return };
         // A full queue means that the network is behind; late voice is useless.
-        if talking != 0 {
-            let _ = room.outgoing.try_send((talking, Some(*frame)));
+        if talking != 0 && room.outgoing.try_send((talking, Some(*frame))).is_err() {
+            self.inbox.stats.send_drops.add(1);
         }
         if over != 0 {
             let _ = room.outgoing.try_send((over, None));
@@ -233,6 +233,11 @@ impl Engine {
             move |frame, recorded| shared.on_frame(frame, recorded, &mut speech),
         )?);
         Ok(())
+    }
+
+    pub fn diagnostics(&self) -> (&audio::Stats, Vec<(u64, usize)>) {
+        let inbox = &self.shared.inbox;
+        (&inbox.stats, inbox.levels())
     }
 
     pub fn audio_works(&self) -> bool {

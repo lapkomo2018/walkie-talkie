@@ -88,14 +88,22 @@ pub async fn run(
         };
         // Decode outside the mesh lock. Bound backlog even when all 15 friends talk.
         let (incoming, packets_in) = mpsc::channel(ROOM_SIZE * 4);
+        let stats = inbox.stats.clone();
         let deliver = move |slot: usize, connection: usize, seq: u32, packet: &[u8]| {
-            if packet.len() <= codec::MAX_PACKET {
-                let _ = incoming.try_send(receive::Datagram {
+            stats.received_bytes.add((4 + packet.len()) as u64);
+            if packet.len() > codec::MAX_PACKET {
+                stats.invalid.add(1);
+            } else if incoming
+                .try_send(receive::Datagram {
+                    at: std::time::Instant::now(),
                     slot,
                     connection,
                     seq,
                     data: packet.to_vec(),
-                });
+                })
+                .is_err()
+            {
+                stats.receive_drops.add(1);
             }
         };
         let mut speaker = Speaker::new()?;
@@ -113,7 +121,14 @@ pub async fn run(
                 }
             }
         };
-        let mesh = Mesh::new(endpoint.clone(), room, my_name, status, deliver);
+        let mesh = Mesh::new(
+            endpoint.clone(),
+            room,
+            my_name,
+            status,
+            deliver,
+            inbox.stats.clone(),
+        );
         let room = async {
             tokio::join!(mesh.stay(voice, board), compress);
         };

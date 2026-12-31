@@ -61,6 +61,7 @@ impl Queue {
 pub(super) struct Slot {
     pub(super) queue: Queue,
     pub(super) next_seq: u32,
+    pub(super) jitter: super::stats::Jitter,
     /// Percent; at 0 the friend is not heard at all.
     pub(super) volume: u8,
     /// The number of the first frame after the last words, once it is known.

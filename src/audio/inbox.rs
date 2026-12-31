@@ -5,7 +5,7 @@ use super::{
 };
 use std::{
     iter,
-    sync::{Mutex, MutexGuard, PoisonError},
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::{Duration, Instant},
 };
 
@@ -30,27 +30,34 @@ struct Mixer {
 }
 
 /// Voices received from friends, waiting to be mixed into the virtual cable.
-pub struct Inbox(Mutex<Mixer>);
+pub struct Inbox {
+    mixer: Mutex<Mixer>,
+    pub stats: Arc<super::Stats>,
+}
 
 impl Inbox {
     pub fn new(slots: usize) -> Self {
         let slot = || Slot {
             queue: Queue::new(VOICE_PREBUFFER, VOICE_CAP),
             next_seq: 0,
+            jitter: Default::default(),
             volume: 100,
             end: None,
             last_sound: None,
         };
-        Self(Mutex::new(Mixer {
-            slots: iter::repeat_with(slot).take(slots).collect(),
-            mic: Queue::new(MIC_PREBUFFER, MIC_CAP),
-            mic_volume: 100,
-            stale_frames: 0,
-        }))
+        Self {
+            mixer: Mutex::new(Mixer {
+                slots: iter::repeat_with(slot).take(slots).collect(),
+                mic: Queue::new(MIC_PREBUFFER, MIC_CAP),
+                mic_volume: 100,
+                stale_frames: 0,
+            }),
+            stats: Arc::default(),
+        }
     }
 
     fn lock(&self) -> MutexGuard<'_, Mixer> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.mixer.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// A new transport may reuse a departed member's slot and restart its sequence.
@@ -61,8 +68,21 @@ impl Inbox {
         slot.queue.playing = false;
         slot.queue.waited = usize::MAX;
         slot.next_seq = 0;
+        slot.jitter = Default::default();
         slot.last_sound = None;
         slot.end = None;
+    }
+
+    pub fn arrived(&self, slot: usize, seq: u32, at: Instant) {
+        self.lock().slots[slot].jitter.observe(seq, at);
+    }
+
+    pub fn levels(&self) -> Vec<(u64, usize)> {
+        self.lock()
+            .slots
+            .iter()
+            .map(|s| (s.jitter.micros, s.queue.samples.len() * 10 / FRAME))
+            .collect()
     }
 
     /// Queues a frame from the friend in `slot`. `seq` grows by one per frame.
@@ -84,6 +104,7 @@ impl Inbox {
     pub fn end(&self, slot: usize, seq: u32) {
         if let Some(slot) = self.lock().slots.get_mut(slot) {
             slot.end(seq);
+            slot.jitter.pause();
         }
     }
 
