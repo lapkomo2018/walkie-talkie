@@ -133,10 +133,15 @@ async fn meet(members: &[&Member], seconds: u64) {
         while !members.iter().all(|a| {
             let state = a.mesh.state();
             let others = members.iter().filter(|b| b.id() != a.id());
+            // During simultaneous dials both sides can briefly have only the incoming
+            // link. Wait for the peer to acknowledge us on this particular connection.
             state.links.len() == members.len() - 1
-                && others
-                    .map(|b| b.id())
-                    .all(|id| state.links.contains_key(&id))
+                && others.map(|b| b.id()).all(|id| {
+                    state
+                        .links
+                        .get(&id)
+                        .is_some_and(|link| link.knows.contains(&a.id()))
+                })
         }) {
             time::sleep(Duration::from_millis(20)).await;
         }

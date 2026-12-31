@@ -137,6 +137,7 @@ impl<D: Fn(usize, usize, u32, &[u8]) + Send + Sync + 'static> Mesh<D> {
                 return Err(DUPLICATE);
             }
             link.name = name;
+            link.knows.clear();
             retire(mem::replace(&mut link.conn, conn.clone()), ());
             return Ok(link.slot);
         }

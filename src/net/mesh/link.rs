@@ -125,7 +125,9 @@ impl<D: Fn(usize, usize, u32, &[u8]) + Send + Sync + 'static> Mesh<D> {
         let learn_members = async {
             loop {
                 let ids = read_ids(&mut recv).await?;
-                if let Some(link) = self.state().links.get_mut(&id) {
+                if let Some(link) = self.state().links.get_mut(&id)
+                    && link.conn.stable_id() == conn.stable_id()
+                {
                     link.knows = ids;
                 }
             }
