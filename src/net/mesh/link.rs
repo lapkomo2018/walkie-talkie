@@ -142,11 +142,9 @@ impl<D: Fn(usize, usize, u32, &[u8]) + Send + Sync + 'static> Mesh<D> {
             loop {
                 let packet = conn.read_datagram().await?;
                 // A connection that was replaced may outlive the link and its slot.
+                // Until then its voice counts: the other side may switch a little later.
                 let state = self.state();
-                let linked = state
-                    .links
-                    .get(&id)
-                    .is_some_and(|l| l.conn.stable_id() == conn.stable_id());
+                let linked = state.links.get(&id).is_some_and(|l| l.slot == slot);
                 if let Some((seq, voice)) = packet.split_first_chunk().filter(|_| linked) {
                     (self.deliver)(slot, number, u32::from_le_bytes(*seq), voice);
                 }
