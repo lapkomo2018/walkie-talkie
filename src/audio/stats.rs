@@ -35,9 +35,35 @@ pub struct Stats {
 pub(super) struct Jitter {
     last: Option<(u32, Instant)>,
     pub micros: u64,
+    target: Option<usize>,
+    stable: u8,
 }
 
 impl Jitter {
+    /// 10 ms PCM frames. Start at the original 60 ms, grow on spikes and
+    /// shrink by at most one frame per second of stable speech.
+    pub fn frames(&self) -> usize {
+        self.target.unwrap_or(6)
+    }
+
+    fn adapt(&mut self, deviation: u64) {
+        // Aim for a 40 ms floor plus four times the smoothed jitter. Respond
+        // to a single big spike before it has made its way through the filter.
+        let margin = (4 * self.micros).max(deviation);
+        let desired = (4 + margin.div_ceil(10_000) as usize).min(12);
+        let current = self.frames();
+        if desired >= current {
+            self.stable = 0;
+            self.target = Some(desired);
+        } else {
+            self.stable += 1;
+            if self.stable == 50 {
+                self.target = Some(current - 1);
+                self.stable = 0;
+            }
+        }
+    }
+
     pub fn observe(&mut self, seq: u32, now: Instant) {
         if let Some((previous, at)) = self.last {
             let step = seq.wrapping_sub(previous);
@@ -46,7 +72,9 @@ impl Jitter {
             }
             let elapsed = now.saturating_duration_since(at).as_micros() as u64;
             if step == 1 && elapsed < 250_000 {
-                self.micros = (15 * self.micros + elapsed.abs_diff(20_000)) / 16;
+                let deviation = elapsed.abs_diff(20_000);
+                self.micros = (15 * self.micros + deviation) / 16;
+                self.adapt(deviation);
             }
         }
         self.last = Some((seq, now));
@@ -61,6 +89,31 @@ impl Jitter {
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    #[test]
+    fn buffer_grows_fast_and_recovers_gradually() {
+        let mut j = Jitter::default();
+        let mut t = Instant::now();
+        assert_eq!(j.frames(), 6);
+        j.observe(0, t);
+        t += Duration::from_millis(210);
+        j.observe(1, t);
+        assert_eq!(j.frames(), 12);
+        for n in 2..=501 {
+            t += Duration::from_millis(20);
+            j.observe(n, t);
+            if n == 50 {
+                assert_eq!(j.frames(), 12);
+            }
+            if n == 51 {
+                assert_eq!(j.frames(), 11);
+            }
+        }
+        assert_eq!(j.frames(), 4);
+        j.pause();
+        j.observe(502, t + Duration::from_secs(5));
+        assert_eq!(j.frames(), 4);
+    }
 
     #[test]
     fn jitter_skips_duplicates_gaps_and_pauses() {

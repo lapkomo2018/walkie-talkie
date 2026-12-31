@@ -16,14 +16,15 @@ impl App {
                     }
                     ui.end_row();
                     for f in friends {
-                        let (jitter_us, queued_ms) = voices[f.slot];
+                        let (jitter_us, queued_ms, target_ms) = voices[f.slot];
                         ui.label(f.name.chars().take(12).collect::<String>());
                         ui.label(
                             f.ping
                                 .map_or_else(|| "…".into(), |p| format!("{} ms", p.as_millis())),
                         );
                         ui.label(format!("{:.1} ms", jitter_us as f64 / 1000.0));
-                        ui.label(format!("{queued_ms} ms"));
+                        ui.label(format!("{queued_ms}/{target_ms} ms"))
+                            .on_hover_text("Queued audio / adaptive startup target");
                         ui.end_row();
                     }
                 });

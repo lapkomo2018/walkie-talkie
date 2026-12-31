@@ -67,6 +67,7 @@ impl Inbox {
         slot.queue.samples.clear();
         slot.queue.playing = false;
         slot.queue.waited = usize::MAX;
+        slot.queue.prebuffer = VOICE_PREBUFFER;
         slot.next_seq = 0;
         slot.jitter = Default::default();
         slot.last_sound = None;
@@ -74,14 +75,25 @@ impl Inbox {
     }
 
     pub fn arrived(&self, slot: usize, seq: u32, at: Instant) {
-        self.lock().slots[slot].jitter.observe(seq, at);
+        let mut mixer = self.lock();
+        let voice = &mut mixer.slots[slot];
+        voice.jitter.observe(seq, at);
+        // Queue::mix consults prebuffer only at startup or after a drain.
+        // Never clear or stop an already playing queue to change its target.
+        voice.queue.prebuffer = voice.jitter.frames() * FRAME;
     }
 
-    pub fn levels(&self) -> Vec<(u64, usize)> {
+    pub fn levels(&self) -> Vec<(u64, usize, usize)> {
         self.lock()
             .slots
             .iter()
-            .map(|s| (s.jitter.micros, s.queue.samples.len() * 10 / FRAME))
+            .map(|s| {
+                (
+                    s.jitter.micros,
+                    s.queue.samples.len() * 10 / FRAME,
+                    s.queue.prebuffer * 10 / FRAME,
+                )
+            })
             .collect()
     }
 
@@ -213,6 +225,21 @@ mod tests {
         assert!((4 * PER_FRAME..=6 * PER_FRAME).contains(&start), "{start}");
         assert_eq!(samples[start..][..2 * PER_FRAME], [1, 1, 1, 1, 2, 2, 2, 2]);
         assert!(samples[start + 2 * PER_FRAME..].iter().all(|&s| s == 0));
+    }
+
+    #[test]
+    fn adaptive_targets_are_per_voice_and_do_not_interrupt_playback() {
+        let inbox = Inbox::new(2);
+        let now = Instant::now();
+        inbox.arrived(0, 1, now);
+        push(&inbox, 0..6);
+        assert_eq!(inbox.mix(now)[0], 1);
+        inbox.arrived(0, 2, now + Duration::from_millis(150));
+        let levels = inbox.levels();
+        assert_eq!((levels[0].2, levels[1].2), (120, 60));
+        assert_eq!(inbox.mix(now)[0], 1);
+        inbox.reset_voice(0);
+        assert_eq!(inbox.levels()[0], (0, 0, 60));
     }
 
     #[test]
