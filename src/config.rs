@@ -1,8 +1,8 @@
 //! The settings file, `%APPDATA%\walkie-talkie\config.toml`.
-use crate::keys::Key;
+use crate::{games, keys::Key};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, env, fs, io::ErrorKind, path::PathBuf};
+use std::{collections::BTreeMap, env, fs, io::ErrorKind, mem, path::PathBuf};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -13,7 +13,10 @@ pub struct Config {
     /// Part of the name of the virtual cable's playback end.
     pub output: String,
     pub talk_to_all: Key,
+    /// The push-to-talk key of the games that are not in `games`.
     pub game_ptt: Option<Key>,
+    /// The program of the game -> its push-to-talk key.
+    pub games: BTreeMap<String, Key>,
     /// Lowers the local voice in the game to `my_volume` while a friend talks.
     pub mute_me: bool,
     /// Percent.
@@ -49,6 +52,10 @@ impl Default for Config {
             output: "CABLE Input".into(),
             talk_to_all: Key::F8,
             game_ptt: None,
+            games: games::KNOWN
+                .iter()
+                .filter_map(|(exe, _, key)| Some(((*exe).to_owned(), key.parse().ok()?)))
+                .collect(),
             mute_me: false,
             my_volume: 0,
             room: None,
@@ -79,7 +86,7 @@ impl Config {
     pub fn load() -> Result<Self> {
         let path = path()?;
         match fs::read_to_string(&path) {
-            Ok(text) => toml::from_str(&text).with_context(|| {
+            Ok(text) => Self::parse(&text).with_context(|| {
                 format!(
                     "The settings file is damaged. Delete it to start over: {}",
                     path.display()
@@ -88,6 +95,17 @@ impl Config {
             Err(e) if e.kind() == ErrorKind::NotFound => Ok(Self::default()),
             Err(e) => Err(e).with_context(|| format!("Could not read {}", path.display())),
         }
+    }
+
+    fn parse(text: &str) -> Result<Self> {
+        let mut config: Self = toml::from_str(text)?;
+        // The default keys of games must not take the keys that the user already talks with.
+        let games = mem::take(&mut config.games);
+        config.games = games
+            .into_iter()
+            .filter(|(_, key)| !config.talks_with(*key))
+            .collect();
+        Ok(config)
     }
 
     pub fn save(&self) -> Result<()> {
@@ -104,11 +122,25 @@ impl Config {
         self.volumes.get(friend).copied().unwrap_or(100)
     }
 
-    /// Whether the key already does something.
-    pub fn uses(&self, key: Key) -> bool {
-        self.talk_to_all == key
-            || self.game_ptt == Some(key)
-            || self.friends.values().any(|k| *k == key)
+    /// The push-to-talk key of the game that runs as `exe`.
+    pub fn game_key(&self, exe: Option<&str>) -> Option<Key> {
+        let game = |exe: &str| self.games.iter().find(|(g, _)| g.eq_ignore_ascii_case(exe));
+        exe.and_then(game).map(|(_, key)| *key).or(self.game_ptt)
+    }
+
+    /// Whether the user talks to friends with this key.
+    pub fn talks_with(&self, key: Key) -> bool {
+        self.talk_to_all == key || self.friends.values().any(|k| *k == key)
+    }
+
+    /// The games that listen while this key is held.
+    pub fn games_with(&self, key: Key) -> Option<String> {
+        let games = self.games.iter().filter(|(_, k)| **k == key);
+        let mut titles: Vec<_> = games.map(|(exe, _)| games::title(exe)).collect();
+        if self.game_ptt == Some(key) {
+            titles.push("any other game");
+        }
+        (!titles.is_empty()).then(|| titles.join(", "))
     }
 }
 
@@ -133,6 +165,33 @@ mod tests {
         let text = toml::to_string(&config).unwrap();
         assert_eq!(toml::from_str::<Config>(&text).unwrap(), config);
         assert_eq!(toml::from_str::<Config>("").unwrap(), Config::default());
+    }
+
+    #[test]
+    fn every_game_has_its_key() {
+        let key = |name: &str| name.parse::<Key>().unwrap();
+        let mut config = Config::default();
+        assert_eq!(config.games.len(), games::KNOWN.len());
+        assert_eq!(config.game_key(Some("DOTA2.exe")), Some(key("G")));
+        assert_eq!(config.game_key(Some("other.exe")), None);
+        config.game_ptt = Some(key("T"));
+        assert_eq!(config.game_key(Some("other.exe")), Some(key("T")));
+        assert_eq!(config.game_key(None), Some(key("T")));
+        assert_eq!(
+            config.games_with(key("T")).as_deref(),
+            Some("ROB RUN, PUBG, any other game")
+        );
+        assert_eq!(config.games_with(Key::F8), None);
+    }
+
+    #[test]
+    fn default_games_leave_my_keys_alone() {
+        let config = Config::parse("talk_to_all = \"G\"\n[friends]\nBob = \"K\"").unwrap();
+        assert!(!config.games.contains_key("dota2.exe"));
+        assert!(!config.games.contains_key("cs2.exe"));
+        assert_eq!(config.games.len(), games::KNOWN.len() - 2);
+        let removed = Config::parse("[games]").unwrap();
+        assert!(removed.games.is_empty(), "removed games must not return");
     }
 
     #[test]

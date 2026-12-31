@@ -28,7 +28,12 @@ Tick **Start with Windows, near the clock** to have it always ready.
 
 - **Talk to everyone**: through everyone in the room. `F8` by default.
 - **Next to a friend's name**: through that friend only.
-- **Push-to-talk key in your game**: the key that the app holds while a friend talks through you. If the game uses voice activation, leave it empty.
+
+**Push-to-talk in your games** lists the keys that the app holds while a friend talks through you. The app looks at which game is in front and takes its key.
+
+- Some games are listed with their usual keys. If you changed the key in the game, change it here too.
+- To add a game, start it and choose it in **Add a game that is running**.
+- **Any other game** is the key for games that are not listed. If they use voice activation, leave it empty.
 
 Everything you say before you release the key is played to the end: the app of your friend releases push-to-talk only after your last words.
 
@@ -51,7 +56,7 @@ To stop that, untick **Install updates automatically**.
 
 - A key does nothing in the game: if the game runs as administrator, run the app as administrator too.
 - The app presses push-to-talk in software. Some anti-cheats may ignore that or treat it as a violation. Check the rules of your game or use its voice activation.
-- Push-to-talk types a letter into a chat or a browser: the app presses it in whichever window is active. In the game, choose a key that types nothing, such as `F9`.
+- Push-to-talk types a letter into a chat or a browser: the app presses it in whichever window is active. Leave **Any other game** empty and list your games, or in the game choose a key that types nothing, such as `F9`.
 - The settings are in `%APPDATA%\walkie-talkie\config.toml`.
 
 ## How it connects
@@ -81,6 +86,7 @@ To publish a release, set the version in `Cargo.toml`, commit, and push a tag li
 | `net` | The room code, the public record, Opus |
 | `net/mesh` | Links between members |
 | `keys` | Watching the keys and pressing push-to-talk |
+| `games` | The game in front, the open programs, the usual keys of games |
 | `driver` | Installing VB-CABLE |
 | `config` | The settings file |
 | `startup` | Starting with Windows |

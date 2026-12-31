@@ -7,7 +7,9 @@ use eframe::egui::{Button, Ui, vec2};
 #[derive(Clone, PartialEq)]
 pub(super) enum Bind {
     Everyone,
-    Game,
+    /// The game that runs as this program.
+    Game(String),
+    OtherGames,
     Friend(String),
 }
 
@@ -58,7 +60,8 @@ impl App {
     fn assign(&mut self, bind: Bind, key: Key) {
         let old = match &bind {
             Bind::Everyone => Some(self.config.talk_to_all),
-            Bind::Game => self.config.game_ptt,
+            Bind::Game(exe) => self.config.games.get(exe).copied(),
+            Bind::OtherGames => self.config.game_ptt,
             Bind::Friend(name) => self.config.friends.get(name).copied(),
         };
         if old == Some(key) {
@@ -69,13 +72,20 @@ impl App {
         self.config
             .friends
             .retain(|name, k| *k != key || here.iter().any(|f| f.name == *name));
-        if self.config.uses(key) {
-            self.error = Some(format!("The key {key} is already taken"));
+        if self.config.talks_with(key) {
+            self.error = Some(format!("You already talk to friends with the key {key}"));
+            return;
+        }
+        // Games may share a key: only one of them is in front.
+        let for_game = matches!(bind, Bind::Game(_) | Bind::OtherGames);
+        if !for_game && let Some(games) = self.config.games_with(key) {
+            self.error = Some(format!("The key {key} is already push-to-talk in: {games}"));
             return;
         }
         match bind {
             Bind::Everyone => self.config.talk_to_all = key,
-            Bind::Game => self.config.game_ptt = Some(key),
+            Bind::Game(exe) => _ = self.config.games.insert(exe, key),
+            Bind::OtherGames => self.config.game_ptt = Some(key),
             Bind::Friend(name) => _ = self.config.friends.insert(name, key),
         }
         self.error = None;

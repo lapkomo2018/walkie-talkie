@@ -4,7 +4,7 @@ use super::{
     binding::Bind,
     theme::{self, GREEN},
 };
-use crate::{config::Corner, startup, update::Updater};
+use crate::{config::Corner, games, keys::Key, startup, update::Updater};
 use eframe::egui::{Align, ComboBox, Layout, Slider, Ui};
 use std::sync::{atomic::Ordering::Relaxed, mpsc::TryRecvError};
 
@@ -15,18 +15,6 @@ impl App {
                 theme::clear_button(ui, false, "");
                 self.bind_button(ui, Bind::Everyone, Some(self.config.talk_to_all));
             });
-            row(ui, "Push-to-talk key in your game", |ui| {
-                let key = self.config.game_ptt;
-                if theme::clear_button(ui, key.is_some(), "No push-to-talk key") {
-                    self.config.game_ptt = None;
-                    self.save();
-                }
-                self.bind_button(ui, Bind::Game, key);
-            });
-            theme::hint(
-                ui,
-                "The app holds this key while a friend talks through you. Check that your game allows it.",
-            );
             let mute = ui.checkbox(
                 &mut self.config.mute_me,
                 "Lower my voice in the game while a friend talks",
@@ -42,6 +30,63 @@ impl App {
             }
             if changed {
                 self.save();
+            }
+        });
+    }
+
+    pub(super) fn games(&mut self, ui: &mut Ui) {
+        theme::card(ui, "Push-to-talk in your games", |ui, _| {
+            theme::hint(
+                ui,
+                "The app holds the key of the game while a friend talks through you. Check that your game allows it.",
+            );
+            let mut games: Vec<(String, Option<Key>)> = self
+                .config
+                .games
+                .iter()
+                .map(|(exe, key)| (exe.clone(), Some(*key)))
+                .collect();
+            // A game that was just added has no key yet.
+            if let Some((Bind::Game(exe), _)) = &self.binding
+                && !self.config.games.contains_key(exe)
+            {
+                games.push((exe.clone(), None));
+            }
+            for (exe, key) in &games {
+                row(ui, games::title(exe), |ui| {
+                    if theme::clear_button(ui, key.is_some(), "Remove this game") {
+                        self.config.games.remove(exe);
+                        self.save();
+                    }
+                    self.bind_button(ui, Bind::Game(exe.clone()), *key);
+                });
+            }
+            row(ui, "Any other game", |ui| {
+                let key = self.config.game_ptt;
+                if theme::clear_button(ui, key.is_some(), "No push-to-talk key") {
+                    self.config.game_ptt = None;
+                    self.save();
+                }
+                self.bind_button(ui, Bind::OtherGames, key);
+            });
+            let list = ComboBox::from_id_salt("games")
+                .width(ui.available_width())
+                .selected_text("Add a game that is running")
+                .show_ui(ui, |ui| {
+                    let listed = |exe: &str| games.iter().any(|(g, _)| g.eq_ignore_ascii_case(exe));
+                    let mut new = self.programs.iter().filter(|exe| !listed(exe)).peekable();
+                    if new.peek().is_none() {
+                        theme::hint(ui, "Start the game first");
+                    }
+                    for exe in new {
+                        if ui.selectable_label(false, games::title(exe)).clicked() {
+                            Key::pressed();
+                            self.binding = Some((Bind::Game(exe.clone()), None));
+                        }
+                    }
+                });
+            if list.response.clicked() {
+                self.programs = games::open_programs();
             }
         });
     }

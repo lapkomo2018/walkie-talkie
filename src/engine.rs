@@ -2,6 +2,7 @@
 use crate::{
     audio::{self, Audio, Frame, Inbox},
     config::Config,
+    games::Front,
     keys::{Key, Ptt},
     net::{self, Friend, RoomCode, Status, Targets},
 };
@@ -111,7 +112,9 @@ impl Shared {
     /// Holds the game's key while friends speak, until the app stops.
     fn watch_friends(&self) {
         let mut ptt: Option<(Key, Ptt)> = None;
+        let mut front = Front::new();
         while !self.stop.load(Relaxed) {
+            let game = front.exe();
             let (key, my_volume) = {
                 let Live { config, room } = &*self.live();
                 let mut volumes = [100; net::ROOM_SIZE];
@@ -124,7 +127,7 @@ impl Shared {
                 } else {
                     100
                 };
-                (config.game_ptt, my_volume)
+                (config.game_key(game), my_volume)
             };
             if ptt.as_ref().map(|(key, _)| *key) != key {
                 // The old key is released before the new one is used.

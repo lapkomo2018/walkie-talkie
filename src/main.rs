@@ -4,6 +4,7 @@ mod audio;
 mod config;
 mod driver;
 mod engine;
+mod games;
 mod keys;
 mod net;
 mod startup;

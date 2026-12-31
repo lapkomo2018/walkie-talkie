@@ -44,6 +44,8 @@ pub struct App {
     engine: Engine,
     config: Config,
     mics: Vec<String>,
+    /// The programs that were running when the list of games was opened.
+    programs: Vec<String>,
     /// Windows uses the virtual cable as the default speakers or microphone.
     cable_is_default: bool,
     code: String,
@@ -74,6 +76,7 @@ impl App {
             engine: Engine::new(config.clone())?,
             config,
             mics: Vec::new(),
+            programs: Vec::new(),
             cable_is_default: false,
             code: room.clone().unwrap_or_default(),
             copied: None,
@@ -185,6 +188,7 @@ impl eframe::App for App {
                     self.virtual_mic(ui);
                     self.room(ui);
                     self.keys(ui);
+                    self.games(ui);
                     self.microphone(ui);
                     self.app(ui);
                 });
