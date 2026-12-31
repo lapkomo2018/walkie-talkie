@@ -53,6 +53,18 @@ impl Inbox {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// A new transport may reuse a departed member's slot and restart its sequence.
+    pub fn reset_voice(&self, index: usize) {
+        let mut mixer = self.lock();
+        let slot = &mut mixer.slots[index];
+        slot.queue.samples.clear();
+        slot.queue.playing = false;
+        slot.queue.waited = usize::MAX;
+        slot.next_seq = 0;
+        slot.last_sound = None;
+        slot.end = None;
+    }
+
     /// Queues a frame from the friend in `slot`. `seq` grows by one per frame.
     pub fn push(&self, slot: usize, seq: u32, frame: &Frame) {
         self.push_at(slot, seq, frame, Instant::now());

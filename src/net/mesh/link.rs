@@ -6,12 +6,17 @@ use iroh::{
     EndpointId, Signature,
     endpoint::{Connection, ConnectionError, Incoming, RecvStream, SendStream, Side},
 };
-use std::sync::Arc;
+use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering::Relaxed},
+};
 use tokio::time;
 
 /// Keeps signatures made for this purpose from meaning anything elsewhere.
 pub(super) const PROOF: &[u8] = b"walkie-talkie/1 member ";
 const MAX_NAME: usize = 32;
+/// Numbers the connections. `stable_id` is an address, which a later connection may get again.
+static CONNECTIONS: AtomicUsize = AtomicUsize::new(0);
 
 /// A handshake that succeeded.
 struct Entered {
@@ -23,7 +28,7 @@ struct Entered {
     greeting: Vec<u8>,
 }
 
-impl<D: Fn(usize, u32, &[u8]) + Send + Sync + 'static> Mesh<D> {
+impl<D: Fn(usize, usize, u32, &[u8]) + Send + Sync + 'static> Mesh<D> {
     pub(super) async fn dial(self: Arc<Self>, id: EndpointId) {
         let entered = time::timeout(HANDSHAKE, async {
             let conn = self.endpoint.connect(id, ALPN).await.map_err(|_| None)?;
@@ -111,6 +116,7 @@ impl<D: Fn(usize, u32, &[u8]) + Send + Sync + 'static> Mesh<D> {
             mut recv,
             greeting,
         } = entered;
+        let number = CONNECTIONS.fetch_add(1, Relaxed);
         let tell_members = async {
             send.write_all(&greeting).await?;
             let mut linked = self.linked.subscribe();
@@ -125,7 +131,9 @@ impl<D: Fn(usize, u32, &[u8]) + Send + Sync + 'static> Mesh<D> {
         let learn_members = async {
             loop {
                 let ids = read_ids(&mut recv).await?;
-                if let Some(link) = self.state().links.get_mut(&id) {
+                if let Some(link) = self.state().links.get_mut(&id)
+                    && link.conn.stable_id() == conn.stable_id()
+                {
                     link.knows = ids;
                 }
             }
@@ -134,10 +142,11 @@ impl<D: Fn(usize, u32, &[u8]) + Send + Sync + 'static> Mesh<D> {
             loop {
                 let packet = conn.read_datagram().await?;
                 // A connection that was replaced may outlive the link and its slot.
+                // Until then its voice counts: the other side may switch a little later.
                 let state = self.state();
                 let linked = state.links.get(&id).is_some_and(|l| l.slot == slot);
                 if let Some((seq, voice)) = packet.split_first_chunk().filter(|_| linked) {
-                    (self.deliver)(slot, u32::from_le_bytes(*seq), voice);
+                    (self.deliver)(slot, number, u32::from_le_bytes(*seq), voice);
                 }
             }
         };
