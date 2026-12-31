@@ -136,6 +136,15 @@ impl App {
         }
     }
 
+    /// Ties the settings that were saved by name to the friends who have it now.
+    fn recognize_friends(&mut self) {
+        let friends = self.engine.status().unwrap_or_default().friends;
+        let moved = friends.iter().filter(|f| self.config.recognize(f)).count();
+        if moved > 0 {
+            self.save();
+        }
+    }
+
     fn start_audio(&mut self) {
         self.audio_tried = Instant::now();
         self.audio_error = self.engine.start_audio().err().map(|e| format!("{e:#}"));
@@ -147,6 +156,7 @@ impl eframe::App for App {
         self.tray.check_close(ctx);
         self.check_install();
         self.check_update();
+        self.recognize_friends();
         self.voices = self.engine.voices();
         if let Err(e) = self.overlay.update(self.config.overlay, &self.voices) {
             self.error = Some(format!("{e:#}"));

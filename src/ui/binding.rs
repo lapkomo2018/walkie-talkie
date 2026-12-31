@@ -10,7 +10,8 @@ pub(super) enum Bind {
     /// The game that runs as this program.
     Game(String),
     OtherGames,
-    Friend(iroh::EndpointId),
+    /// The friend with this id.
+    Friend(String),
 }
 
 impl App {

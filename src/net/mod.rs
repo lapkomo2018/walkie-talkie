@@ -14,7 +14,7 @@ use anyhow::{Context, Result};
 use board::Pkarr;
 use codec::{Listener, Speaker};
 use iroh::{
-    Endpoint,
+    Endpoint, SecretKey,
     address_lookup::{N0_DNS_PKARR_RELAY_PROD, PkarrRelayClient},
     endpoint::{QuicTransportConfig, VarInt, presets},
 };
@@ -36,6 +36,8 @@ pub type Targets = u64;
 pub const EVERYONE: Targets = u64::MAX;
 
 const ALPN: &[u8] = b"walkie-talkie/1";
+/// The same protocol between versions whose endpoint ids outlive a restart.
+const ALPN_LASTING_ID: &[u8] = b"walkie-talkie/1 lasting-id";
 /// The packet after the last words. Versions that do not know it skip it.
 const OVER: &[u8] = &[];
 const HANDSHAKE: Duration = Duration::from_secs(10);
@@ -54,7 +56,9 @@ pub struct Status {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Friend {
-    pub id: iroh::EndpointId,
+    /// What the settings know the friend by: the endpoint id, or the name if the friend's version
+    /// gets a new id every time.
+    pub id: String,
     /// The friend's slot in `Inbox`.
     pub slot: usize,
     pub name: String,
@@ -67,7 +71,7 @@ pub struct Friend {
 /// Stays in the room until `outgoing` closes. No frame means that the words are over.
 pub async fn run(
     room: RoomCode,
-    identity: iroh::SecretKey,
+    identity: SecretKey,
     my_name: String,
     mut outgoing: mpsc::Receiver<(Targets, Option<Frame>)>,
     inbox: Arc<Inbox>,
@@ -76,7 +80,7 @@ pub async fn run(
     const FAILED: &str = "could not start the network";
     let endpoint = Endpoint::builder(presets::N0)
         .secret_key(identity)
-        .alpns(vec![ALPN.to_vec()])
+        .alpns(alpns())
         .transport_config(transport())
         .bind()
         .await
@@ -126,6 +130,11 @@ pub async fn run(
     // Tells the others that we left; without it they notice after the idle timeout.
     let _ = time::timeout(Duration::from_millis(1500), endpoint.close()).await;
     result.context(FAILED)
+}
+
+/// The protocols that we answer to, the best first.
+fn alpns() -> Vec<Vec<u8>> {
+    vec![ALPN_LASTING_ID.to_vec(), ALPN.to_vec()]
 }
 
 fn transport() -> QuicTransportConfig {

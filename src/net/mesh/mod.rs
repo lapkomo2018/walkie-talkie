@@ -4,7 +4,7 @@ mod members;
 #[cfg(test)]
 mod tests;
 
-use super::{EVERYONE, Friend, RoomCode, Status, Targets, board::Board};
+use super::{ALPN_LASTING_ID, EVERYONE, Friend, RoomCode, Status, Targets, board::Board};
 use iroh::{
     Endpoint, EndpointId, SecretKey,
     endpoint::{Connection, VarInt},
@@ -62,8 +62,13 @@ impl Link {
     fn friend(&self) -> Friend {
         let paths = self.conn.paths();
         let path = paths.iter().find(|path| path.is_selected());
+        let lasting = self.conn.alpn() == ALPN_LASTING_ID;
         Friend {
-            id: self.conn.remote_id(),
+            id: if lasting {
+                self.conn.remote_id().to_string()
+            } else {
+                self.name.clone()
+            },
             slot: self.slot,
             name: self.name.clone(),
             ping: path.as_ref().map(|path| path.rtt()),

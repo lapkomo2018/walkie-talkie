@@ -1,10 +1,12 @@
 //! One link: the handshake, the voice and the news about other members.
 use super::{DUPLICATE, Mesh};
-use crate::net::{ALPN, HANDSHAKE, RETRY, ROOM_SIZE};
+use crate::net::{ALPN_LASTING_ID, HANDSHAKE, RETRY, ROOM_SIZE, alpns};
 use anyhow::{Result, bail, ensure};
 use iroh::{
     EndpointId, Signature,
-    endpoint::{Connection, ConnectionError, Incoming, RecvStream, SendStream, Side},
+    endpoint::{
+        ConnectOptions, Connection, ConnectionError, Incoming, RecvStream, SendStream, Side,
+    },
 };
 use std::sync::Arc;
 use tokio::time;
@@ -26,7 +28,12 @@ struct Entered {
 impl<D: Fn(usize, u32, &[u8]) + Send + Sync + 'static> Mesh<D> {
     pub(super) async fn dial(self: Arc<Self>, id: EndpointId) {
         let entered = time::timeout(HANDSHAKE, async {
-            let conn = self.endpoint.connect(id, ALPN).await.map_err(|_| None)?;
+            let options = ConnectOptions::new().with_additional_alpns(alpns());
+            let connecting = self
+                .endpoint
+                .connect_with_opts(id, ALPN_LASTING_ID, options);
+            let conn = connecting.await.map_err(|_| None)?;
+            let conn = conn.await.map_err(|_| None)?;
             match self.enter(&conn).await {
                 Ok(entered) => Ok((conn, entered)),
                 Err(_) => Err(match conn.close_reason() {
