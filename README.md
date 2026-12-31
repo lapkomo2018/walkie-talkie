@@ -74,6 +74,8 @@ You need Rust and CMake.
 cargo build --release
 ```
 
+GitHub checks every pull request with `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test`.
+
 To publish a release, set the version in `Cargo.toml`, commit, and push a tag like `v1.2.3`. GitHub builds the program and attaches it.
 
 ## Code
