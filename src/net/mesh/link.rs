@@ -23,7 +23,7 @@ struct Entered {
     greeting: Vec<u8>,
 }
 
-impl<D: Fn(usize, u32, &[u8]) + Send + Sync + 'static> Mesh<D> {
+impl<D: Fn(usize, usize, u32, &[u8]) + Send + Sync + 'static> Mesh<D> {
     pub(super) async fn dial(self: Arc<Self>, id: EndpointId) {
         let entered = time::timeout(HANDSHAKE, async {
             let conn = self.endpoint.connect(id, ALPN).await.map_err(|_| None)?;
@@ -135,9 +135,12 @@ impl<D: Fn(usize, u32, &[u8]) + Send + Sync + 'static> Mesh<D> {
                 let packet = conn.read_datagram().await?;
                 // A connection that was replaced may outlive the link and its slot.
                 let state = self.state();
-                let linked = state.links.get(&id).is_some_and(|l| l.slot == slot);
+                let linked = state
+                    .links
+                    .get(&id)
+                    .is_some_and(|l| l.conn.stable_id() == conn.stable_id());
                 if let Some((seq, voice)) = packet.split_first_chunk().filter(|_| linked) {
-                    (self.deliver)(slot, u32::from_le_bytes(*seq), voice);
+                    (self.deliver)(slot, conn.stable_id(), u32::from_le_bytes(*seq), voice);
                 }
             }
         };

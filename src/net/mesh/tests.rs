@@ -28,7 +28,7 @@ struct Place {
 }
 
 type Heard = (usize, u32, i16);
-type Deliver = Box<dyn Fn(usize, u32, &[u8]) + Send + Sync>;
+type Deliver = Box<dyn Fn(usize, usize, u32, &[u8]) + Send + Sync>;
 
 struct Member {
     mesh: Arc<Mesh<Deliver>>,
@@ -67,7 +67,7 @@ impl Place {
 
     async fn join(&self, name: &str) -> Member {
         let (heard_tx, heard) = mpsc::unbounded_channel();
-        let deliver: Deliver = Box::new(move |slot, seq, voice| {
+        let deliver: Deliver = Box::new(move |slot, _, seq, voice| {
             let sample = i16::from_le_bytes(voice.try_into().unwrap());
             let _ = heard_tx.send((slot, seq, sample));
         });
@@ -249,7 +249,7 @@ async fn missing_internet_is_reported() {
     let (show, mut status) = watch::channel(Status::default());
     let (voice, outgoing) = mpsc::channel(1);
     let endpoint = place.endpoint().await;
-    let mesh = Mesh::new(endpoint, place.room, "a".to_owned(), show, |_, _, _| {});
+    let mesh = Mesh::new(endpoint, place.room, "a".to_owned(), show, |_, _, _, _| {});
     let stay = tokio::spawn(mesh.stay(outgoing, NoInternet));
     status.changed().await.unwrap();
     let shown = status.borrow_and_update().clone();

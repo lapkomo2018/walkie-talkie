@@ -5,6 +5,7 @@
 mod board;
 mod codec;
 mod mesh;
+mod receive;
 mod room_code;
 
 pub use room_code::RoomCode;
@@ -12,17 +13,14 @@ pub use room_code::RoomCode;
 use crate::audio::{Frame, Inbox};
 use anyhow::{Context, Result};
 use board::Pkarr;
-use codec::{Listener, Speaker};
+use codec::Speaker;
 use iroh::{
     Endpoint,
     address_lookup::{N0_DNS_PKARR_RELAY_PROD, PkarrRelayClient},
     endpoint::{QuicTransportConfig, VarInt, presets},
 };
 use mesh::Mesh;
-use std::{
-    sync::{Arc, Mutex, PoisonError},
-    time::Duration,
-};
+use std::{sync::Arc, time::Duration};
 use tokio::{
     sync::{mpsc, watch},
     time,
@@ -88,16 +86,16 @@ pub async fn run(
             room: room.0.clone(),
             endpoint: endpoint.clone(),
         };
-        let listeners = (0..ROOM_SIZE).map(|_| Listener::new());
-        let listeners = Mutex::new(listeners.collect::<Result<Vec<_>>>()?);
-        let deliver = move |slot: usize, seq: u32, packet: &[u8]| {
-            if packet == OVER {
-                return inbox.end(slot, seq.wrapping_mul(2));
-            }
-            let mut listeners = listeners.lock().unwrap_or_else(PoisonError::into_inner);
-            let frames = listeners.get_mut(slot).and_then(|l| l.decode(packet));
-            for (i, frame) in (0..).zip(frames.iter().flatten()) {
-                inbox.push(slot, seq.wrapping_mul(2).wrapping_add(i), frame);
+        // Decode outside the mesh lock. Bound backlog even when all 15 friends talk.
+        let (incoming, packets_in) = mpsc::channel(ROOM_SIZE * 4);
+        let deliver = move |slot: usize, connection: usize, seq: u32, packet: &[u8]| {
+            if packet.len() <= codec::MAX_PACKET {
+                let _ = incoming.try_send(receive::Datagram {
+                    slot,
+                    connection,
+                    seq,
+                    data: packet.to_vec(),
+                });
             }
         };
         let mut speaker = Speaker::new()?;
@@ -116,7 +114,13 @@ pub async fn run(
             }
         };
         let mesh = Mesh::new(endpoint.clone(), room, my_name, status, deliver);
-        tokio::join!(mesh.stay(voice, board), compress);
+        let room = async {
+            tokio::join!(mesh.stay(voice, board), compress);
+        };
+        tokio::select! {
+            () = room => {},
+            result = receive::play(packets_in, &inbox) => result?,
+        }
         anyhow::Ok(())
     }
     .await;

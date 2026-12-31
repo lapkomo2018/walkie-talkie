@@ -16,7 +16,7 @@ const REFRESH: Duration = Duration::from_secs(20);
 /// Failed attempts in a row after which a listed member counts as gone.
 const GONE: u32 = 3;
 
-impl<D: Fn(usize, u32, &[u8]) + Send + Sync + 'static> Mesh<D> {
+impl<D: Fn(usize, usize, u32, &[u8]) + Send + Sync + 'static> Mesh<D> {
     /// Keeps at least one reachable member in the public record. Never returns.
     ///
     /// Whoever overwrites whom, everybody later reads the same list and dials the ids in it,

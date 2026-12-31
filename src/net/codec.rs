@@ -70,6 +70,14 @@ impl Listener {
         if packet.is_empty() {
             return None;
         }
+        self.decode_or_conceal(packet)
+    }
+
+    pub fn conceal(&mut self) -> Option<[Frame; 2]> {
+        self.decode_or_conceal(&[])
+    }
+
+    fn decode_or_conceal(&mut self, packet: &[u8]) -> Option<[Frame; 2]> {
         let mut samples = [0; 2 * FRAME];
         let len = self.0.decode_to_slice(packet, &mut samples, false).ok()?;
         let samples = samples.map(u16::cast_signed);

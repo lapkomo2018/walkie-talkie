@@ -76,7 +76,7 @@ struct Retry {
     at: Instant,
 }
 
-impl<D: Fn(usize, u32, &[u8]) + Send + Sync + 'static> Mesh<D> {
+impl<D: Fn(usize, usize, u32, &[u8]) + Send + Sync + 'static> Mesh<D> {
     pub(super) fn new(
         endpoint: Endpoint,
         room: RoomCode,
