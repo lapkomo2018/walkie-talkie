@@ -235,7 +235,7 @@ impl Engine {
         Ok(())
     }
 
-    pub fn diagnostics(&self) -> (&audio::Stats, Vec<(u64, usize)>) {
+    pub fn diagnostics(&self) -> (&audio::Stats, Vec<(u64, usize, usize)>) {
         let inbox = &self.shared.inbox;
         (&inbox.stats, inbox.levels())
     }
