@@ -1,9 +1,11 @@
 //! Replaces the app with the latest release from GitHub. The new version works after a restart.
+use crate::signature;
 use anyhow::{Context, Result, ensure};
 use iroh::tls::{CaTlsConfig, default_provider};
 use reqwest::blocking::Client;
 use std::{
     fs,
+    io::Read,
     path::{Path, PathBuf},
     sync::mpsc::{self, Receiver, RecvTimeoutError, Sender},
     thread,
@@ -33,7 +35,10 @@ impl Updater {
             let _ = fs::remove_file(old(&exe));
             loop {
                 // Without the internet or on GitHub's bad day, the next check may work.
-                if let Ok(Some((version, file))) = download(RELEASES, current()) {
+                let Some(public) = option_env!("UPDATE_PUBLIC_KEY") else {
+                    return;
+                };
+                if let Ok(Some((version, file))) = download(RELEASES, current(), public) {
                     let result = replace(&exe, &file).map(|()| version);
                     let done = result.is_ok();
                     if tx.send(result).is_err() || done {
@@ -60,7 +65,7 @@ fn parse(version: &str) -> Option<Version> {
 }
 
 /// The latest release and its file, if it is newer than `current`.
-fn download(releases: &str, current: Version) -> Result<Option<(String, Vec<u8>)>> {
+fn download(releases: &str, current: Version, public: &str) -> Result<Option<(String, Vec<u8>)>> {
     let client = Client::builder()
         .tls_backend_preconfigured(CaTlsConfig::default().client_config(default_provider())?)
         .user_agent("walkie-talkie")
@@ -74,12 +79,21 @@ fn download(releases: &str, current: Version) -> Result<Option<(String, Vec<u8>)
     let Some(version) = version.filter(|v| parse(v).is_some_and(|v| v > current)) else {
         return Ok(None);
     };
+    let mut sig = Vec::new();
+    client
+        .get(format!("{releases}/download/v{version}/{FILE}.sig"))
+        .send()?
+        .error_for_status()?
+        .take(65)
+        .read_to_end(&mut sig)?;
+    ensure!(sig.len() == 64, "Missing or invalid release signature");
     let file = client
         .get(format!("{releases}/download/v{version}/{FILE}"))
         .send()?
         .error_for_status()?
         .bytes()?;
     ensure!(file.starts_with(b"MZ"), "this is not a program");
+    signature::verify(public, version, &file, &sig)?;
     Ok(Some((version.to_owned(), file.into())))
 }
 
@@ -114,7 +128,14 @@ mod tests {
     };
 
     /// Answers like GitHub whose latest release is `tag` with the file `body`.
-    fn github(tag: &'static str, body: &'static str) -> String {
+    fn github(tag: &'static str, body: &'static str, key: Option<&iroh::SecretKey>) -> String {
+        let sig = key.map(|k| {
+            k.sign(&signature::message(
+                tag.trim_start_matches('v'),
+                body.as_bytes(),
+            ))
+            .to_bytes()
+        });
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
         thread::spawn(move || {
@@ -124,6 +145,17 @@ mod tests {
                 let request = lines.next().unwrap();
                 lines.find(String::is_empty);
                 let file = format!("GET /releases/download/{tag}/{FILE} ");
+                if request.starts_with(&format!("GET /releases/download/{tag}/{FILE}.sig "))
+                    && let Some(sig) = sig
+                {
+                    write!(
+                        stream,
+                        "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 64\r\n\r\n"
+                    )
+                    .unwrap();
+                    stream.write_all(&sig).unwrap();
+                    continue;
+                }
                 let answer = if request.starts_with("HEAD /releases/latest ") {
                     format!(
                         "302 Found\r\nLocation: /releases/tag/{tag}\r\nContent-Length: 0\r\n\r\n"
@@ -148,17 +180,26 @@ mod tests {
 
     #[test]
     fn takes_only_a_newer_version() {
-        let releases = github("v0.10.0", "MZ new");
+        let key = iroh::SecretKey::generate();
+        let public = key.public().to_string();
+        let releases = github("v0.10.0", "MZ new", Some(&key));
+        let unsigned = github("v0.10.0", "MZ new", None);
+        assert!(download(&unsigned, [0, 9, 3], &public).is_err());
         let newer = Some(("0.10.0".to_owned(), b"MZ new".to_vec()));
-        assert_eq!(download(&releases, [0, 9, 3]).unwrap(), newer);
-        assert_eq!(download(&releases, [0, 10, 0]).unwrap(), None);
-        assert_eq!(download(&releases, [1, 0, 0]).unwrap(), None);
-        assert_eq!(download(&github("nightly", "MZ"), [0, 0, 0]).unwrap(), None);
+        assert_eq!(download(&releases, [0, 9, 3], &public).unwrap(), newer);
+        assert_eq!(download(&releases, [0, 10, 0], &public).unwrap(), None);
+        assert_eq!(download(&releases, [1, 0, 0], &public).unwrap(), None);
+        assert_eq!(
+            download(&github("nightly", "MZ", None), [0, 0, 0], &public).unwrap(),
+            None
+        );
     }
 
     #[test]
     fn rejects_what_is_not_a_program() {
-        assert!(download(&github("v2.0.0", "<html>"), [1, 0, 0]).is_err());
+        let key = iroh::SecretKey::generate();
+        let public = key.public().to_string();
+        assert!(download(&github("v2.0.0", "<html>", Some(&key)), [1, 0, 0], &public).is_err());
     }
 
     #[test]

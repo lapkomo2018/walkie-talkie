@@ -7,6 +7,7 @@ mod engine;
 mod games;
 mod keys;
 mod net;
+mod signature;
 mod startup;
 mod ui;
 mod update;
