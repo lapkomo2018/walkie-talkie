@@ -65,7 +65,8 @@ impl Link {
         Friend {
             slot: self.slot,
             name: self.name.clone(),
-            ping: path.map(|path| path.rtt()),
+            ping: path.as_ref().map(|path| path.rtt()),
+            relay: path.is_some_and(|path| path.is_relay()),
         }
     }
 }

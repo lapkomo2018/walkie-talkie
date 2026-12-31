@@ -307,6 +307,7 @@ mod tests {
             slot,
             name: name.into(),
             ping: None,
+            relay: false,
         })
     }
 

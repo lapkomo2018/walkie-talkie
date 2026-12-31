@@ -21,7 +21,7 @@ Tick **Start with Windows, near the clock** to have it always ready.
 - Everyone is equal. A room lives while anyone is in it.
 - Up to 16 people.
 - **•••** next to a friend sets how loud that friend is in your game, from 0% (muted) to 200%.
-- The number next to a friend's name is your ping to them. Each of you sees your own pings.
+- The number next to a friend's name is your ping to them. Each of you sees your own pings. **relay** means that there is no direct connection and the voice goes through a relay server, which may add delay.
 - The code MUST stay between friends: whoever has it can talk into your microphones.
 
 ## Keys

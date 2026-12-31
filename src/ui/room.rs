@@ -105,7 +105,10 @@ impl App {
         }
     }
 
-    fn friend(&mut self, ui: &mut Ui, Friend { name, ping, .. }: Friend) {
+    fn friend(&mut self, ui: &mut Ui, friend: Friend) {
+        let Friend {
+            name, ping, relay, ..
+        } = friend;
         ui.horizontal(|ui| {
             let (rect, _) = ui.allocate_exact_size(vec2(28.0, 28.0), Sense::hover());
             let color = avatar(&name);
@@ -131,8 +134,16 @@ impl App {
                         _ => RED,
                     };
                     theme::dot(ui, color);
-                    ui.label(RichText::new(format!("{ms} ms")).small().color(WEAK))
-                        .on_hover_text("Ping: the time to this friend and back");
+                    let (text, hint) = if relay {
+                        (
+                            format!("{ms} ms · relay"),
+                            "Ping: the time to this friend and back. There is no direct connection, so the voice goes through a relay server, which may add delay",
+                        )
+                    } else {
+                        (format!("{ms} ms"), "Ping: the time to this friend and back")
+                    };
+                    ui.label(RichText::new(text).small().color(WEAK))
+                        .on_hover_text(hint);
                 }
                 if self.config.volume(&name) == 0 {
                     ui.label(RichText::new("muted").small().color(WEAK));

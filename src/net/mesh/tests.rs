@@ -224,7 +224,8 @@ async fn pings_are_measured() {
     // Before the first measurement QUIC assumes 333 ms.
     let limit = Duration::from_millis(100);
     let measured = a.status.wait_for(|s| {
-        let ping = s.friends.first().and_then(|f| f.ping);
+        let friend = s.friends.first().filter(|f| !f.relay);
+        let ping = friend.and_then(|f| f.ping);
         ping.is_some_and(|ping| !ping.is_zero() && ping < limit)
     });
     let measured = time::timeout(Duration::from_secs(5), measured).await;

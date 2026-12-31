@@ -59,6 +59,8 @@ pub struct Friend {
     pub name: String,
     /// The round trip to the friend. `None` until the link has chosen its path.
     pub ping: Option<Duration>,
+    /// The voice goes through a relay, not directly.
+    pub relay: bool,
 }
 
 /// Stays in the room until `outgoing` closes. No frame means that the words are over.
