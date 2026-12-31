@@ -171,8 +171,8 @@ async fn everyone_hears_everyone_but_themselves() {
     c.hears(5).await;
     a.say(!(to_b | to_c | 1 << 63), 6).await;
     a.say(to_b | to_c, 7).await;
-    // One sequence for all frames: whoever missed some sees the gap.
-    assert_eq!((b.hears(7).await.1, c.hears(7).await.1), (5, 5));
+    // Packets for other people do not leave gaps in either timeline.
+    assert_eq!((b.hears(7).await.1, c.hears(7).await.1), (3, 3));
 
     let conn = a.mesh.state().links[&b.id()].conn.clone();
     let fits = conn.max_datagram_size().unwrap();
@@ -423,4 +423,22 @@ async fn full_room_lets_in_whoever_waits() {
     members.swap_remove(3).leave().await;
     members.push(late);
     meet(&members.iter().collect::<Vec<_>>(), 60).await;
+}
+
+#[test]
+fn changing_targets_and_repeated_ends_do_not_add_silence() {
+    let mut seq = Sequences::default();
+    let voice = &[42];
+    for slot in [1, 2] {
+        assert_eq!(seq.next(slot, voice), 1);
+    }
+    for n in 2..=6 {
+        assert_eq!(seq.next(2, crate::net::OVER), 2);
+        assert_eq!(seq.next(1, voice), n);
+    }
+    assert_eq!(seq.next(2, voice), 2);
+    seq.0[1] = u32::MAX;
+    assert_eq!(seq.next(1, voice), u32::MAX);
+    assert_eq!(seq.next(1, crate::net::OVER), 0);
+    assert_eq!(seq.next(1, voice), 0);
 }

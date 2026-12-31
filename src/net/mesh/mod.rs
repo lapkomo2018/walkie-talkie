@@ -128,15 +128,14 @@ impl<D: Fn(usize, u32, &[u8]) + Send + Sync + 'static> Mesh<D> {
     ) {
         let mut tasks = JoinSet::new();
         let mut tick = time::interval(Duration::from_millis(500));
-        let mut seq = 0u32;
+        let mut sequences = Sequences::default();
         let refresh = self.keep_listed(board);
         tokio::pin!(refresh);
         loop {
             tokio::select! {
                 voice = outgoing.recv() => match voice {
                     Some((targets, voice)) => {
-                        seq = seq.wrapping_add(1);
-                        self.say(targets, seq, &voice);
+                        self.say(targets, &mut sequences, &voice);
                     }
                     None => break,
                 },
@@ -161,13 +160,35 @@ impl<D: Fn(usize, u32, &[u8]) + Send + Sync + 'static> Mesh<D> {
         self.publish(&state);
     }
 
-    fn say(&self, targets: Targets, seq: u32, voice: &[u8]) {
-        let packet = [&seq.to_le_bytes(), voice].concat();
+    fn say(&self, targets: Targets, sequences: &mut Sequences, voice: &[u8]) {
         for link in self.state().links.values() {
             if targets == EVERYONE || targets >> link.slot & 1 == 1 {
+                let seq = sequences.next(link.slot, voice);
+                let packet = [&seq.to_le_bytes(), voice].concat();
                 // A dead link is noticed by the task that reads from it.
-                let _ = link.conn.send_datagram(packet.clone().into());
+                let _ = link.conn.send_datagram(packet.into());
             }
         }
+    }
+}
+
+/// Each recipient sees a contiguous audio timeline even when the destination mask changes.
+/// Keep counters across link replacements. End markers name the next audio packet and
+/// repetitions must never advance that counter.
+struct Sequences([u32; super::ROOM_SIZE]);
+
+impl Default for Sequences {
+    fn default() -> Self {
+        Self([1; super::ROOM_SIZE])
+    }
+}
+
+impl Sequences {
+    fn next(&mut self, slot: usize, packet: &[u8]) -> u32 {
+        let current = self.0[slot];
+        if packet != super::OVER {
+            self.0[slot] = current.wrapping_add(1);
+        }
+        current
     }
 }
