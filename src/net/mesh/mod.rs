@@ -63,6 +63,7 @@ impl Link {
         let paths = self.conn.paths();
         let path = paths.iter().find(|path| path.is_selected());
         Friend {
+            id: self.conn.remote_id(),
             slot: self.slot,
             name: self.name.clone(),
             ping: path.as_ref().map(|path| path.rtt()),

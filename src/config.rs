@@ -1,6 +1,7 @@
 //! The settings file, `%APPDATA%\walkie-talkie\config.toml`.
 use crate::{games, keys::Key};
 use anyhow::{Context, Result};
+use iroh::{EndpointId, SecretKey};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, env, fs, io::ErrorKind, mem, path::PathBuf};
 
@@ -27,10 +28,15 @@ pub struct Config {
     pub overlay: Corner,
     /// Installs new versions by itself.
     pub update: bool,
-    /// Friend's name -> key to talk through that friend only.
-    pub friends: BTreeMap<String, Key>,
-    /// Friend's name -> how loud the friend is in the game, in percent. Nobody here is at 100.
-    pub volumes: BTreeMap<String, u8>,
+    /// Legacy settings are claimed explicitly in the member menu.
+    #[serde(rename = "friends", skip_serializing_if = "BTreeMap::is_empty")]
+    pub old_keys: BTreeMap<String, Key>,
+    #[serde(rename = "volumes", skip_serializing_if = "BTreeMap::is_empty")]
+    pub old_volumes: BTreeMap<String, u8>,
+    #[serde(rename = "peer_keys")]
+    pub friends: BTreeMap<EndpointId, Key>,
+    #[serde(rename = "peer_volumes")]
+    pub volumes: BTreeMap<EndpointId, u8>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -61,6 +67,8 @@ impl Default for Config {
             room: None,
             overlay: Corner::default(),
             update: true,
+            old_keys: BTreeMap::new(),
+            old_volumes: BTreeMap::new(),
             friends: BTreeMap::new(),
             volumes: BTreeMap::new(),
         }
@@ -79,6 +87,34 @@ fn path() -> Result<PathBuf> {
     Ok(PathBuf::from(base)
         .join("walkie-talkie")
         .join("config.toml"))
+}
+
+/// One authenticated endpoint per Windows profile on this PC. Never share its private file.
+pub fn identity() -> Result<SecretKey> {
+    let base = env::var_os("LOCALAPPDATA").context("No local profile directory")?;
+    let dir = PathBuf::from(base).join("walkie-talkie");
+    fs::create_dir_all(&dir)?;
+    identity_at(&dir.join("identity.key")).context("Could not load local identity")
+}
+
+fn identity_at(path: &std::path::Path) -> Result<SecretKey> {
+    use std::io::Write;
+    match fs::File::create_new(path) {
+        Ok(mut file) => {
+            let key = SecretKey::generate();
+            file.write_all(&key.to_bytes())?;
+            file.sync_all()?;
+            Ok(key)
+        }
+        Err(e) if e.kind() == ErrorKind::AlreadyExists => {
+            let bytes: [u8; 32] = fs::read(path)?
+                .try_into()
+                .ok()
+                .context("Damaged identity.key")?;
+            Ok(SecretKey::from_bytes(&bytes))
+        }
+        Err(e) => Err(e.into()),
+    }
 }
 
 impl Config {
@@ -118,8 +154,24 @@ impl Config {
         fs::rename(&new, &path).with_context(failed)
     }
 
-    pub fn volume(&self, friend: &str) -> u8 {
-        self.volumes.get(friend).copied().unwrap_or(100)
+    pub fn claim(&mut self, name: &str, id: EndpointId) {
+        if let Some(key) = self.old_keys.remove(name)
+            && !self.talks_with(key)
+            && self.games_with(key).is_none()
+        {
+            self.friends.entry(id).or_insert(key);
+        }
+        if let Some(volume) = self.old_volumes.remove(name) {
+            self.volumes.entry(id).or_insert(volume);
+        }
+    }
+
+    pub fn volume(&self, id: EndpointId, name: &str) -> u8 {
+        self.volumes
+            .get(&id)
+            .or_else(|| self.old_volumes.get(name).filter(|v| **v == 0))
+            .copied()
+            .unwrap_or(100)
     }
 
     /// The push-to-talk key of the game that runs as `exe`.
@@ -160,11 +212,35 @@ mod tests {
         };
         config
             .friends
-            .insert("Bob = [x]".into(), "Mouse4".parse().unwrap());
-        config.volumes.insert("Bob = [x]".into(), 40);
+            .insert(SecretKey::generate().public(), "Mouse4".parse().unwrap());
+        config.volumes.insert(SecretKey::generate().public(), 40);
         let text = toml::to_string(&config).unwrap();
         assert_eq!(toml::from_str::<Config>(&text).unwrap(), config);
         assert_eq!(toml::from_str::<Config>("").unwrap(), Config::default());
+    }
+
+    #[test]
+    fn identity_survives_restart_and_does_not_silently_change() {
+        let path = env::temp_dir().join(SecretKey::generate().public().to_string());
+        let id = identity_at(&path).unwrap().public();
+        assert_eq!(identity_at(&path).unwrap().public(), id);
+        fs::write(&path, [0; 2]).unwrap();
+        assert!(identity_at(&path).is_err());
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn name_settings_need_explicit_confirmation() {
+        let mut c = Config::parse("[friends]\nBob = 'F9'\n[volumes]\nBob = 0").unwrap();
+        let a = SecretKey::generate().public();
+        let b = SecretKey::generate().public();
+        assert!(c.friends.is_empty());
+        assert_eq!(c.volume(a, "Bob"), 0);
+        c.claim("Bob", a);
+        c.claim("Bob", b);
+        assert_eq!(c.friends.get(&a), Some(&"F9".parse().unwrap()));
+        assert!(!c.friends.contains_key(&b));
+        assert_eq!((c.volume(a, "Bob"), c.volume(b, "Bob")), (0, 100));
     }
 
     #[test]
@@ -188,8 +264,8 @@ mod tests {
     fn default_games_leave_my_keys_alone() {
         let config = Config::parse("talk_to_all = \"G\"\n[friends]\nBob = \"K\"").unwrap();
         assert!(!config.games.contains_key("dota2.exe"));
-        assert!(!config.games.contains_key("cs2.exe"));
-        assert_eq!(config.games.len(), games::KNOWN.len() - 2);
+        assert!(config.games.contains_key("cs2.exe"));
+        assert_eq!(config.games.len(), games::KNOWN.len() - 1);
         let removed = Config::parse("[games]").unwrap();
         assert!(removed.games.is_empty(), "removed games must not return");
     }

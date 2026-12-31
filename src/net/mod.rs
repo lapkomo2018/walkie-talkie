@@ -54,6 +54,7 @@ pub struct Status {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Friend {
+    pub id: iroh::EndpointId,
     /// The friend's slot in `Inbox`.
     pub slot: usize,
     pub name: String,
@@ -66,6 +67,7 @@ pub struct Friend {
 /// Stays in the room until `outgoing` closes. No frame means that the words are over.
 pub async fn run(
     room: RoomCode,
+    identity: iroh::SecretKey,
     my_name: String,
     mut outgoing: mpsc::Receiver<(Targets, Option<Frame>)>,
     inbox: Arc<Inbox>,
@@ -73,6 +75,7 @@ pub async fn run(
 ) -> Result<()> {
     const FAILED: &str = "could not start the network";
     let endpoint = Endpoint::builder(presets::N0)
+        .secret_key(identity)
         .alpns(vec![ALPN.to_vec()])
         .transport_config(transport())
         .bind()

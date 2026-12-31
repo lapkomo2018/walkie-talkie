@@ -119,7 +119,7 @@ impl Shared {
                 let Live { config, room } = &*self.live();
                 let mut volumes = [100; net::ROOM_SIZE];
                 for friend in room.iter().flat_map(|r| r.status.borrow().friends.clone()) {
-                    volumes[friend.slot] = config.volume(&friend.name);
+                    volumes[friend.slot] = config.volume(friend.id, &friend.name);
                 }
                 self.inbox.set_volumes(volumes);
                 let my_volume = if config.mute_me {
@@ -155,7 +155,7 @@ fn targets(config: &Config, friends: &[Friend], held: impl Fn(Key) -> bool) -> T
     }
     friends
         .iter()
-        .filter(|f| config.friends.get(&f.name).is_some_and(|key| held(*key)))
+        .filter(|f| config.friends.get(&f.id).is_some_and(|key| held(*key)))
         .fold(0, |all, f| all | 1 << f.slot)
 }
 
@@ -187,11 +187,13 @@ pub struct Engine {
     /// The current room's task, or the last one while it is still leaving.
     room_task: Option<JoinHandle<()>>,
     friends_thread: Option<thread::JoinHandle<()>>,
+    identity: iroh::SecretKey,
     runtime: Runtime,
 }
 
 impl Engine {
     pub fn new(config: Config) -> Result<Self> {
+        let identity = crate::config::identity()?;
         let shared = Arc::new(Shared {
             live: Mutex::new(Live { config, room: None }),
             inbox: Arc::new(Inbox::new(net::ROOM_SIZE)),
@@ -206,6 +208,7 @@ impl Engine {
         };
         Ok(Self {
             shared,
+            identity,
             audio: None,
             room_task: None,
             friends_thread: Some(friends_thread),
@@ -247,11 +250,14 @@ impl Engine {
         let name = self.shared.live().config.name.clone();
         let inbox = self.shared.inbox.clone();
         let previous = self.room_task.take();
+        let identity = self.identity.clone();
         self.room_task = Some(self.runtime.spawn(async move {
             if let Some(previous) = previous {
                 let _ = previous.await;
             }
-            if let Err(e) = net::run(room, name, outgoing_rx, inbox, status_tx.clone()).await {
+            if let Err(e) =
+                net::run(room, identity, name, outgoing_rx, inbox, status_tx.clone()).await
+            {
                 status_tx.send_replace(Status {
                     problem: Some(format!("{e:#}")),
                     ..Status::default()
@@ -304,6 +310,7 @@ mod tests {
 
     fn room() -> [Friend; 3] {
         [(0, "Alice"), (3, "Bob"), (5, "Bob")].map(|(slot, name)| Friend {
+            id: iroh::SecretKey::generate().public(),
             slot,
             name: name.into(),
             ping: None,
@@ -351,11 +358,15 @@ mod tests {
     fn targets_follow_the_held_keys() {
         let bob: Key = "F9".parse().unwrap();
         let mut config = Config::default();
-        config.friends.insert("Bob".into(), bob);
-        config.friends.insert("Offline".into(), bob);
-        let room = room();
+        let mut room = room();
+        config.friends.insert(room[1].id, bob);
+        config
+            .friends
+            .insert(iroh::SecretKey::generate().public(), bob);
         assert_eq!(targets(&config, &room, |_| false), 0);
-        assert_eq!(targets(&config, &room, |k| k == bob), 1 << 3 | 1 << 5);
+        assert_eq!(targets(&config, &room, |k| k == bob), 1 << 3);
+        room[1].name = "Renamed".into();
+        assert_eq!(targets(&config, &room, |k| k == bob), 1 << 3);
         assert_eq!(targets(&config, &room, |k| k == Key::F8), net::EVERYONE);
         assert_eq!(targets(&config, &room, |_| true), net::EVERYONE);
         assert_eq!(targets(&config, &[], |_| true), 0);

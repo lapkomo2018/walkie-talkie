@@ -101,13 +101,17 @@ impl App {
             return;
         }
         for friend in status.friends {
-            ui.push_id(friend.slot, |ui| self.friend(ui, friend));
+            ui.push_id(friend.id, |ui| self.friend(ui, friend));
         }
     }
 
     fn friend(&mut self, ui: &mut Ui, friend: Friend) {
         let Friend {
-            name, ping, relay, ..
+            id,
+            name,
+            ping,
+            relay,
+            ..
         } = friend;
         ui.horizontal(|ui| {
             let (rect, _) = ui.allocate_exact_size(vec2(28.0, 28.0), Sense::hover());
@@ -123,9 +127,9 @@ impl App {
                 color,
             );
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let key = self.config.friends.get(&name).copied();
-                self.friend_menu(ui, &name, key.is_some());
-                self.bind_button(ui, Bind::Friend(name.clone()), key);
+                let key = self.config.friends.get(&id).copied();
+                self.friend_menu(ui, id, &name, key.is_some());
+                self.bind_button(ui, Bind::Friend(id), key);
                 if let Some(ping) = ping {
                     let ms = ping.as_millis().max(1);
                     let color = match ms {
@@ -145,33 +149,40 @@ impl App {
                     ui.label(RichText::new(text).small().color(WEAK))
                         .on_hover_text(hint);
                 }
-                if self.config.volume(&name) == 0 {
+                if self.config.volume(id, &name) == 0 {
                     ui.label(RichText::new("muted").small().color(WEAK));
                 }
                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                    ui.add(Label::new(&name).truncate());
+                    ui.add(Label::new(format!("{} · {}", name, &id.to_string()[..8])).truncate()).on_hover_text(id.to_string());
                 });
             });
         });
     }
 
-    fn friend_menu(&mut self, ui: &mut Ui, name: &str, has_key: bool) {
+    fn friend_menu(&mut self, ui: &mut Ui, id: iroh::EndpointId, name: &str, has_key: bool) {
         let button = theme::small_button("•••").min_size(theme::SMALL);
         let config = MenuConfig::new().close_behavior(PopupCloseBehavior::CloseOnClickOutside);
         let menu = |ui: &mut Ui| {
+            if (self.config.old_keys.contains_key(name)
+                || self.config.old_volumes.contains_key(name))
+                && ui.button("Import old settings for this name").clicked()
+            {
+                self.config.claim(name, id);
+                self.save();
+            }
             let label = ui.label("Volume in the game");
-            let mut volume = self.config.volume(name);
+            let mut volume = self.config.volume(id, name);
             let slider = Slider::new(&mut volume, 0..=200).step_by(5.0).suffix("%");
             if ui.add(slider).labelled_by(label.id).changed() {
-                if volume == 100 {
-                    self.config.volumes.remove(name);
+                if volume == 100 && !self.config.old_volumes.contains_key(name) {
+                    self.config.volumes.remove(&id);
                 } else {
-                    self.config.volumes.insert(name.to_owned(), volume);
+                    self.config.volumes.insert(id, volume);
                 }
                 self.save();
             }
             if has_key && ui.button("Remove the key").clicked() {
-                self.config.friends.remove(name);
+                self.config.friends.remove(&id);
                 self.save();
                 ui.close();
             }

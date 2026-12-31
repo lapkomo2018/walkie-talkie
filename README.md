@@ -100,3 +100,13 @@ To publish a release, set the version in `Cargo.toml`, commit, and push a tag li
 Commercial use needs a separate paid license. To get one, contact [the author](https://github.com/lapkomo2018).
 
 VB-CABLE is a separate product of VB-Audio with its own license. The app downloads it from their site.
+
+## Friend identity
+
+Keys and volume follow the authenticated device ID even after a rename. The ID is the same across rooms.
+Hover a name to see the full ID. Keep `%LOCALAPPDATA%\walkie-talkie\identity.key` private.
+Deleting the file creates a new identity on restart. Friends on older versions get a new ID on each join.
+
+After upgrading, use the friend's menu to import settings saved by name. Check their ID first.
+Until you import, only old mutes apply by name. Existing bindings
+take priority if a key is already assigned.
