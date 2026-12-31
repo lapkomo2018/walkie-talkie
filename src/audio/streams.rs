@@ -1,6 +1,7 @@
 //! The running microphone and virtual cable.
 use super::{
     FRAME, Frame, RATE,
+    capture::{Capture, Worker},
     devices::{find, named, same_cable},
     inbox::Inbox,
     resampler::Resampler,
@@ -41,7 +42,7 @@ fn capture<T: SizedSample>(
     config: StreamConfig,
     inbox: Arc<Inbox>,
     failed: Arc<AtomicBool>,
-    mut on_frame: impl FnMut(&Frame, Instant) + Send + 'static,
+    mut capture: Capture,
 ) -> Result<Stream, cpal::Error>
 where
     f32: FromSample<T>,
@@ -64,8 +65,7 @@ where
             len += 1;
             if len == FRAME {
                 len = 0;
-                inbox.push_mic(&frame);
-                on_frame(&frame, recorded);
+                capture.submit(frame, recorded);
             }
         }
     };
@@ -113,13 +113,14 @@ fn report(
 pub struct Audio {
     _input: Stream,
     _output: Stream,
+    worker: Worker,
     failed: Arc<AtomicBool>,
 }
 
 impl Audio {
     /// True after a device went away. Then only a new `start` helps.
     pub fn failed(&self) -> bool {
-        self.failed.load(Relaxed)
+        self.failed.load(Relaxed) || self.worker.failed()
     }
 }
 
@@ -163,13 +164,14 @@ pub fn start(
         bail!("'{mic_name}' is the virtual microphone itself. Choose your real one.");
     }
 
+    let (worker, routing) = Worker::start(inbox.clone(), on_frame)?;
     let input = mic
         .default_input_config()
         .map_err(anyhow::Error::from)
         .and_then(|config| {
             let inbox = inbox.clone();
             Ok(with_sample_type!(config.sample_format(), T => {
-                capture::<T>(&mic, config.config(), inbox, failed.clone(), on_frame)?
+                capture::<T>(&mic, config.config(), inbox, failed.clone(), routing)?
             }))
         })
         .with_context(|| format!("Could not open the microphone '{mic_name}'"))?;
@@ -189,6 +191,7 @@ pub fn start(
     Ok(Audio {
         _input: input,
         _output: output,
+        worker,
         failed,
     })
 }

@@ -1,5 +1,6 @@
 //! Microphone capture, per-friend jitter buffers and the mix into the virtual cable.
 mod buffer;
+mod capture;
 mod devices;
 mod inbox;
 mod resampler;

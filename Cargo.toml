@@ -13,6 +13,7 @@ iroh = "1.7.0"
 iroh-dns = "1.7.0"
 opusic-c = "1.6.1"
 reqwest = { version = "0.13.6", default-features = false, features = ["blocking", "rustls-no-provider"] }
+rtrb = "0.3"
 serde = { version = "1.0.230", features = ["derive"] }
 tokio = { version = "1.55.1", features = ["rt-multi-thread", "time", "sync"] }
 toml = "1.2.3"

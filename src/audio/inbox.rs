@@ -5,7 +5,7 @@ use super::{
 };
 use std::{
     iter,
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError},
     time::{Duration, Instant},
 };
 
@@ -156,7 +156,16 @@ impl Inbox {
     /// The next samples for the virtual cable.
     pub(super) fn mix(&self, now: Instant) -> [i16; CHUNK] {
         let mut sum = [0; CHUNK];
-        let mut mixer = self.lock();
+        // Never block a device thread behind the network or UI. Preserve the queued
+        // samples and retry after a single 2.5 ms chunk if another thread owns the mix.
+        let mut mixer = match self.mixer.try_lock() {
+            Ok(mixer) => mixer,
+            Err(TryLockError::Poisoned(e)) => e.into_inner(),
+            Err(TryLockError::WouldBlock) => {
+                self.stats.busy_chunks.add(1);
+                return [0; CHUNK];
+            }
+        };
         let volume = mixer.mic_volume;
         mixer.mic.mix(&mut sum, volume);
         for slot in &mut mixer.slots {
@@ -202,6 +211,17 @@ mod tests {
         for seq in seqs {
             inbox.push(0, seq, &[seq as i16 + 1; FRAME]);
         }
+    }
+
+    #[test]
+    fn contention_does_not_block_or_consume_queued_audio() {
+        let inbox = Inbox::new(1);
+        push(&inbox, 0..6);
+        let guard = inbox.lock();
+        assert_eq!(inbox.mix(Instant::now()), [0; CHUNK]);
+        drop(guard);
+        assert_eq!(inbox.stats.busy_chunks.get(), 1);
+        assert_eq!(inbox.mix(Instant::now())[0], 1);
     }
 
     #[test]
