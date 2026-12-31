@@ -10,6 +10,7 @@ pub(super) enum Bind {
     /// The game that runs as this program.
     Game(String),
     OtherGames,
+    /// The friend with this id.
     Friend(String),
 }
 
@@ -62,7 +63,7 @@ impl App {
             Bind::Everyone => Some(self.config.talk_to_all),
             Bind::Game(exe) => self.config.games.get(exe).copied(),
             Bind::OtherGames => self.config.game_ptt,
-            Bind::Friend(name) => self.config.friends.get(name).copied(),
+            Bind::Friend(id) => self.config.friends.get(id).copied(),
         };
         if old == Some(key) {
             return;
@@ -71,7 +72,7 @@ impl App {
         let here = self.engine.status().unwrap_or_default().friends;
         self.config
             .friends
-            .retain(|name, k| *k != key || here.iter().any(|f| f.name == *name));
+            .retain(|id, k| *k != key || here.iter().any(|f| f.id == *id));
         if self.config.talks_with(key) {
             self.error = Some(format!("You already talk to friends with the key {key}"));
             return;
@@ -86,7 +87,7 @@ impl App {
             Bind::Everyone => self.config.talk_to_all = key,
             Bind::Game(exe) => _ = self.config.games.insert(exe, key),
             Bind::OtherGames => self.config.game_ptt = Some(key),
-            Bind::Friend(name) => _ = self.config.friends.insert(name, key),
+            Bind::Friend(id) => _ = self.config.friends.insert(id, key),
         }
         self.error = None;
         self.save();

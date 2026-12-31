@@ -1,12 +1,13 @@
 //! Joins the microphone, the room and the game's push-to-talk key; works without the window.
 use crate::{
     audio::{self, Audio, Frame, Inbox},
-    config::Config,
+    config::{self, Config},
     games::Front,
     keys::{Key, Ptt},
     net::{self, Friend, RoomCode, Status, Targets},
 };
 use anyhow::{Context, Result};
+use iroh::SecretKey;
 use std::{
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
@@ -119,7 +120,7 @@ impl Shared {
                 let Live { config, room } = &*self.live();
                 let mut volumes = [100; net::ROOM_SIZE];
                 for friend in room.iter().flat_map(|r| r.status.borrow().friends.clone()) {
-                    volumes[friend.slot] = config.volume(&friend.name);
+                    volumes[friend.slot] = config.volume(&friend.id);
                 }
                 self.inbox.set_volumes(volumes);
                 let my_volume = if config.mute_me {
@@ -155,7 +156,7 @@ fn targets(config: &Config, friends: &[Friend], held: impl Fn(Key) -> bool) -> T
     }
     friends
         .iter()
-        .filter(|f| config.friends.get(&f.name).is_some_and(|key| held(*key)))
+        .filter(|f| config.friends.get(&f.id).is_some_and(|key| held(*key)))
         .fold(0, |all, f| all | 1 << f.slot)
 }
 
@@ -187,11 +188,13 @@ pub struct Engine {
     /// The current room's task, or the last one while it is still leaving.
     room_task: Option<JoinHandle<()>>,
     friends_thread: Option<thread::JoinHandle<()>>,
+    identity: SecretKey,
     runtime: Runtime,
 }
 
 impl Engine {
     pub fn new(config: Config) -> Result<Self> {
+        let identity = config::identity()?;
         let shared = Arc::new(Shared {
             live: Mutex::new(Live { config, room: None }),
             inbox: Arc::new(Inbox::new(net::ROOM_SIZE)),
@@ -209,6 +212,7 @@ impl Engine {
             audio: None,
             room_task: None,
             friends_thread: Some(friends_thread),
+            identity,
             runtime: Runtime::new().context("Could not start the network")?,
         })
     }
@@ -251,12 +255,15 @@ impl Engine {
         let (outgoing, outgoing_rx) = mpsc::channel(20);
         let name = self.shared.live().config.name.clone();
         let inbox = self.shared.inbox.clone();
+        let identity = self.identity.clone();
         let previous = self.room_task.take();
         self.room_task = Some(self.runtime.spawn(async move {
             if let Some(previous) = previous {
                 let _ = previous.await;
             }
-            if let Err(e) = net::run(room, name, outgoing_rx, inbox, status_tx.clone()).await {
+            if let Err(e) =
+                net::run(room, identity, name, outgoing_rx, inbox, status_tx.clone()).await
+            {
                 status_tx.send_replace(Status {
                     problem: Some(format!("{e:#}")),
                     ..Status::default()
@@ -310,6 +317,7 @@ mod tests {
     fn room() -> [Friend; 3] {
         [(0, "Alice"), (3, "Bob"), (5, "Bob")].map(|(slot, name)| Friend {
             slot,
+            id: name.into(),
             name: name.into(),
             ping: None,
             relay: false,

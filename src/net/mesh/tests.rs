@@ -1,5 +1,5 @@
 use super::{link::PROOF, *};
-use crate::net::{ALPN, RETRY, ROOM_SIZE, codec::MAX_PACKET, transport};
+use crate::net::{ALPN, RETRY, ROOM_SIZE, alpns, codec::MAX_PACKET, transport};
 use anyhow::{Result, bail};
 use iroh::{address_lookup::MemoryLookup, endpoint::presets};
 
@@ -53,7 +53,7 @@ impl Place {
             .bind_addr("127.0.0.1:0")
             .unwrap()
             .address_lookup(self.lookup.clone())
-            .alpns(vec![ALPN.to_vec()])
+            .alpns(alpns())
             .transport_config(transport())
             .bind()
             .await
@@ -219,6 +219,24 @@ async fn status_follows_the_room() {
     meet(&[&a, &b, &c], 5).await;
     a.say(EVERYONE, 1).await;
     b.hears(1).await;
+}
+
+#[tokio::test]
+async fn friends_have_ids_and_old_versions_only_names() {
+    let id = |of: &Member| of.status.borrow().friends[0].id.clone();
+    let place = Place::new();
+    let mut old = place.join("old").await;
+    old.mesh.endpoint.set_alpns(vec![ALPN.to_vec()]);
+    // Once the old one is listed, it is the others who call.
+    old.status.wait_for(|s| s.online).await.unwrap();
+    let a = place.join("a").await;
+    meet(&[&old, &a], 10).await;
+    assert_eq!(id(&a), "old");
+    old.leave().await;
+    let b = place.join("b").await;
+    meet(&[&a, &b], 10).await;
+    assert_eq!(id(&a), b.id().to_string());
+    assert_eq!(id(&b), a.id().to_string());
 }
 
 #[tokio::test]

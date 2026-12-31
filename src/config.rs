@@ -1,8 +1,15 @@
 //! The settings file, `%APPDATA%\walkie-talkie\config.toml`.
-use crate::{games, keys::Key};
+use crate::{games, keys::Key, net::Friend};
 use anyhow::{Context, Result};
+use iroh::SecretKey;
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, env, fs, io::ErrorKind, mem, path::PathBuf};
+use std::{
+    collections::BTreeMap,
+    env, fs,
+    io::ErrorKind,
+    mem,
+    path::{Path, PathBuf},
+};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -27,9 +34,9 @@ pub struct Config {
     pub overlay: Corner,
     /// Installs new versions by itself.
     pub update: bool,
-    /// Friend's name -> key to talk through that friend only.
+    /// `Friend::id` -> key to talk through that friend only.
     pub friends: BTreeMap<String, Key>,
-    /// Friend's name -> how loud the friend is in the game, in percent. Nobody here is at 100.
+    /// `Friend::id` -> how loud the friend is in the game, in percent. Nobody here is at 100.
     pub volumes: BTreeMap<String, u8>,
 }
 
@@ -81,6 +88,47 @@ fn path() -> Result<PathBuf> {
         .join("config.toml"))
 }
 
+/// Replaces the file in one step: a crash in the middle must not damage the old one.
+fn write(path: &Path, contents: impl AsRef<[u8]>) -> Result<()> {
+    let failed = || format!("Could not save {}", path.display());
+    fs::create_dir_all(path.parent().with_context(failed)?).with_context(failed)?;
+    let new = path.with_extension("new");
+    fs::write(&new, contents).with_context(failed)?;
+    fs::rename(&new, path).with_context(failed)
+}
+
+/// The key by which friends know this PC. Made on the first run and never shared.
+pub fn identity() -> Result<SecretKey> {
+    let base =
+        env::var_os("LOCALAPPDATA").context("Windows does not say where to keep the identity")?;
+    identity_at(
+        &PathBuf::from(base)
+            .join("walkie-talkie")
+            .join("identity.key"),
+    )
+}
+
+fn identity_at(path: &Path) -> Result<SecretKey> {
+    match fs::read(path) {
+        Ok(bytes) => {
+            let bytes: Option<[u8; 32]> = bytes.try_into().ok();
+            let key = bytes.with_context(|| {
+                format!(
+                    "The identity file is damaged. Delete it to start over: {}",
+                    path.display()
+                )
+            })?;
+            Ok(SecretKey::from_bytes(&key))
+        }
+        Err(e) if e.kind() == ErrorKind::NotFound => {
+            let key = SecretKey::generate();
+            write(path, key.to_bytes())?;
+            Ok(key)
+        }
+        Err(e) => Err(e).with_context(|| format!("Could not read {}", path.display())),
+    }
+}
+
 impl Config {
     /// The saved settings, or the default ones on the first run.
     pub fn load() -> Result<Self> {
@@ -109,13 +157,24 @@ impl Config {
     }
 
     pub fn save(&self) -> Result<()> {
-        let path = path()?;
-        let failed = || format!("Could not save {}", path.display());
-        fs::create_dir_all(path.parent().with_context(failed)?).with_context(failed)?;
-        // A crash in the middle must not damage the old file.
-        let new = path.with_extension("new");
-        fs::write(&new, toml::to_string(self)?).with_context(failed)?;
-        fs::rename(&new, &path).with_context(failed)
+        write(&path()?, toml::to_string(self)?)
+    }
+
+    /// Moves what was saved for the friend's name to the id, which only the first owner of the name
+    /// gets. Returns whether there was anything to move.
+    pub fn recognize(&mut self, Friend { id, name, .. }: &Friend) -> bool {
+        if id == name {
+            return false;
+        }
+        let key = self.friends.remove(name);
+        let volume = self.volumes.remove(name);
+        if let Some(key) = key {
+            self.friends.entry(id.clone()).or_insert(key);
+        }
+        if let Some(volume) = volume {
+            self.volumes.entry(id.clone()).or_insert(volume);
+        }
+        key.is_some() || volume.is_some()
     }
 
     pub fn volume(&self, friend: &str) -> u8 {
@@ -165,6 +224,41 @@ mod tests {
         let text = toml::to_string(&config).unwrap();
         assert_eq!(toml::from_str::<Config>(&text).unwrap(), config);
         assert_eq!(toml::from_str::<Config>("").unwrap(), Config::default());
+    }
+
+    #[test]
+    fn only_the_first_friend_with_the_name_gets_its_settings() {
+        let friend = |id: &str| Friend {
+            slot: 1,
+            id: id.into(),
+            name: "Bob".into(),
+            ping: None,
+            relay: false,
+        };
+        let mut config = Config::parse("[friends]\nBob = 'F9'\n[volumes]\nBob = 0").unwrap();
+        let before = config.clone();
+        assert!(!config.recognize(&friend("Bob")), "an old version");
+        assert_eq!(config, before);
+        assert!(config.recognize(&friend("id 1")));
+        assert!(!config.recognize(&friend("id 1")));
+        assert!(!config.recognize(&friend("id 2")));
+        assert_eq!(
+            config.friends,
+            [("id 1".into(), "F9".parse().unwrap())].into()
+        );
+        assert_eq!((config.volume("id 1"), config.volume("id 2")), (0, 100));
+    }
+
+    #[test]
+    fn identity_outlives_a_restart() {
+        let dir = env::temp_dir().join(SecretKey::generate().public().to_string());
+        let path = dir.join("identity.key");
+        let id = identity_at(&path).unwrap().public();
+        assert_eq!(identity_at(&path).unwrap().public(), id);
+        fs::write(&path, "damaged").unwrap();
+        let error = identity_at(&path).unwrap_err().to_string();
+        assert!(error.contains("identity.key"), "{error}");
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

@@ -100,18 +100,24 @@ impl App {
             });
             return;
         }
-        for friend in status.friends {
-            ui.push_id(friend.slot, |ui| self.friend(ui, friend));
+        for friend in &status.friends {
+            let twins = status.friends.iter().filter(|f| f.name == friend.name);
+            let shared_name = twins.count() > 1;
+            ui.push_id(friend.slot, |ui| self.friend(ui, friend, shared_name));
         }
     }
 
-    fn friend(&mut self, ui: &mut Ui, friend: Friend) {
+    fn friend(&mut self, ui: &mut Ui, friend: &Friend, shared_name: bool) {
         let Friend {
-            name, ping, relay, ..
+            id,
+            name,
+            ping,
+            relay,
+            ..
         } = friend;
         ui.horizontal(|ui| {
             let (rect, _) = ui.allocate_exact_size(vec2(28.0, 28.0), Sense::hover());
-            let color = avatar(&name);
+            let color = avatar(name);
             let letter = name.chars().next().into_iter().flat_map(char::to_uppercase);
             ui.painter()
                 .circle_filled(rect.center(), 14.0, color.gamma_multiply(0.25));
@@ -123,9 +129,9 @@ impl App {
                 color,
             );
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let key = self.config.friends.get(&name).copied();
-                self.friend_menu(ui, &name, key.is_some());
-                self.bind_button(ui, Bind::Friend(name.clone()), key);
+                let key = self.config.friends.get(id).copied();
+                self.friend_menu(ui, id, key.is_some());
+                self.bind_button(ui, Bind::Friend(id.clone()), key);
                 if let Some(ping) = ping {
                     let ms = ping.as_millis().max(1);
                     let color = match ms {
@@ -134,7 +140,7 @@ impl App {
                         _ => RED,
                     };
                     theme::dot(ui, color);
-                    let (text, hint) = if relay {
+                    let (text, hint) = if *relay {
                         (
                             format!("{ms} ms · relay"),
                             "Ping: the time to this friend and back. There is no direct connection, so the voice goes through a relay server, which may add delay",
@@ -145,33 +151,38 @@ impl App {
                     ui.label(RichText::new(text).small().color(WEAK))
                         .on_hover_text(hint);
                 }
-                if self.config.volume(&name) == 0 {
+                if self.config.volume(id) == 0 {
                     ui.label(RichText::new("muted").small().color(WEAK));
                 }
                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                    ui.add(Label::new(&name).truncate());
+                    // Otherwise nobody could tell which of them a key is for.
+                    let name = match id.get(..4) {
+                        Some(id) if shared_name => format!("{name} · {id}"),
+                        _ => name.clone(),
+                    };
+                    ui.add(Label::new(name).truncate());
                 });
             });
         });
     }
 
-    fn friend_menu(&mut self, ui: &mut Ui, name: &str, has_key: bool) {
+    fn friend_menu(&mut self, ui: &mut Ui, id: &str, has_key: bool) {
         let button = theme::small_button("•••").min_size(theme::SMALL);
         let config = MenuConfig::new().close_behavior(PopupCloseBehavior::CloseOnClickOutside);
         let menu = |ui: &mut Ui| {
             let label = ui.label("Volume in the game");
-            let mut volume = self.config.volume(name);
+            let mut volume = self.config.volume(id);
             let slider = Slider::new(&mut volume, 0..=200).step_by(5.0).suffix("%");
             if ui.add(slider).labelled_by(label.id).changed() {
                 if volume == 100 {
-                    self.config.volumes.remove(name);
+                    self.config.volumes.remove(id);
                 } else {
-                    self.config.volumes.insert(name.to_owned(), volume);
+                    self.config.volumes.insert(id.to_owned(), volume);
                 }
                 self.save();
             }
             if has_key && ui.button("Remove the key").clicked() {
-                self.config.friends.remove(name);
+                self.config.friends.remove(id);
                 self.save();
                 ui.close();
             }
